@@ -280,6 +280,7 @@ var magpieMark = []byte(codexsummary.Mark)
 // claudeMark begins a reasoning item's encrypted_content carrying Claude's
 // block (claudeseal), which only magpie reads.
 var claudeMark = []byte(claudeseal.Mark)
+var interMark = []byte(claudeseal.InterMark)
 
 // reasoningMark is in a line with a reasoning item, as Codex writes it;
 // openAISealed begins the encrypted_content of one OpenAI sealed (a
@@ -853,7 +854,7 @@ func portLine(line []byte) ([]byte, bool) {
 
 // portLineText is portLine with each summary written as text makes it.
 func portLineText(line []byte, text func(summary string) string) ([]byte, bool) {
-	if !bytes.Contains(line, magpieMark) && !bytes.Contains(line, claudeMark) && !retiredInList(line) {
+	if !bytes.Contains(line, magpieMark) && !bytes.Contains(line, claudeMark) && !bytes.Contains(line, interMark) && !retiredInList(line) {
 		return line, false
 	}
 	body := bytes.TrimRight(line, "\r\n")
@@ -908,7 +909,7 @@ func portValue(v any, text func(summary string) string) (_ any, changed, drop bo
 			// Claude's block magpie gave Codex to carry back: sent to
 			// OpenAI it would be refused as invalid_encrypted_content, so
 			// the item goes as its summary, as magpie sends it to OpenAI
-			if enc, _ := x["encrypted_content"].(string); claudeseal.Is(enc) {
+			if enc, _ := x["encrypted_content"].(string); claudeseal.IsAny(enc) {
 				delete(x, "encrypted_content")
 				return x, true, false
 			}

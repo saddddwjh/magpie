@@ -456,7 +456,7 @@ func setModelAPI(ref, api string) (bool, error) {
 		}
 	} else if proto != "" {
 		if !modelAPI(proto) {
-			return false, fmt.Errorf("a model's API is chat, responses, anthropic, gemini or decide (System One), not %q", api)
+			return false, fmt.Errorf("a model's API is chat, responses, anthropic, gemini, interactions or decide (System One), not %q", api)
 		}
 		if p.Base(proto) == "" {
 			return false, fmt.Errorf("%s has no %s URL to ask %s on: add it under More endpoints first", p.ID, proto, model)
@@ -579,7 +579,7 @@ func (p Provider) modelAPIAmong(speaks int, proto Protocol) (Protocol, bool) {
 // (Kayphoon on Discord: a custom provider's Gemini format, which a model's
 // own choice didn't offer)
 func modelAPI(proto Protocol) bool {
-	return slices.Contains(Protocols, proto) || proto == Gemini
+	return slices.Contains(Protocols, proto) || proto == Gemini || proto == Interactions
 }
 
 // ModelPref is what the provider editor's Model settings changed of one

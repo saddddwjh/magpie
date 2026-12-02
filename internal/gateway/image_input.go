@@ -71,7 +71,7 @@ func (im imageAt) Current() bool { return im.Last && !im.Tool }
 func walkImages(proto provider.Protocol, body []byte, swap func(imageAt) (json.RawMessage, error)) ([]byte, error) {
 	turnsKey, contentKey := "messages", "content"
 	switch proto {
-	case provider.Responses:
+	case provider.Responses, provider.Interactions:
 		turnsKey = "input"
 	case provider.Gemini:
 		turnsKey, contentKey = "contents", "parts"
@@ -104,6 +104,12 @@ func walkImages(proto provider.Protocol, body []byte, swap func(imageAt) (json.R
 			decodeJSON(turn["type"], &kind)
 			if kind == "function_call_output" {
 				key, tool = "output", true
+			}
+		}
+		if proto == provider.Interactions {
+			decodeJSON(turn["type"], &kind)
+			if kind == "function_result" {
+				key, tool = "result", true
 			}
 		}
 		if proto == provider.Chat {
@@ -163,7 +169,7 @@ func anyImageBlock(proto provider.Protocol, turns []byte, contentKey string) boo
 			return true
 		}
 		eachMember(turn, func(key, val []byte) bool {
-			if val[0] == '[' && (jsonStringIs(key, contentKey) || (proto == provider.Responses && jsonStringIs(key, "output"))) {
+			if val[0] == '[' && (jsonStringIs(key, contentKey) || (proto == provider.Responses && jsonStringIs(key, "output")) || (proto == provider.Interactions && jsonStringIs(key, "result"))) {
 				found = anyImageIn(proto, val)
 			}
 			return !found
@@ -343,6 +349,21 @@ func imageSrc(proto provider.Protocol, kind string, block map[string]json.RawMes
 				return "", true // unknown file types may be images; fail closed
 			}
 		}
+	case provider.Interactions:
+		if kind != "image" {
+			return "", false
+		}
+		var mt, data, uri string
+		decodeJSON(block["mime_type"], &mt)
+		decodeJSON(block["data"], &data)
+		decodeJSON(block["uri"], &uri)
+		if data != "" {
+			if mt == "" {
+				mt = "image/png"
+			}
+			return "data:" + mt + ";base64," + data, true
+		}
+		return uri, true
 	}
 	return "", false
 }

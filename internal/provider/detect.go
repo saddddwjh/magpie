@@ -48,6 +48,7 @@ func DetectBase(base string, proto Protocol) string {
 	}
 	// a Gemini endpoint or a model list pasted whole
 	u = strings.TrimRight(geminiMethod.ReplaceAllString(u, ""), "/")
+	u = strings.TrimRight(interactionsMethod.ReplaceAllString(u, ""), "/")
 	if u == "" {
 		return ""
 	}
@@ -59,6 +60,8 @@ func DetectBase(base string, proto Protocol) string {
 			return u + "beta"
 		}
 		return geminiVersioned(u)
+	case Interactions:
+		return InteractionsBase(u)
 	}
 	if pu, err := url.Parse(u); err == nil && strings.Trim(pu.Path, "/") == "" {
 		return u + "/v1"
@@ -100,9 +103,10 @@ func (p Provider) Detect(ctx context.Context, base, model string, picked ...stri
 		// for it, not the first a relay lists (byProbeCost)
 		ids = q.idsByProbeCost(ids)
 	}
-	out := make([]Detection, len(detectProtocols))
+	protos := detectProtocolsFor(q)
+	out := make([]Detection, len(protos))
 	var wg sync.WaitGroup
-	for i, proto := range detectProtocols {
+	for i, proto := range protos {
 		m := model
 		if m == "" {
 			m = detectModel(ids, proto)
@@ -157,10 +161,26 @@ func (p Provider) detecting(base string) (Provider, error) {
 			q.Gemini = u
 		}
 	}
+	if p.Interactions != "" && !p.IsVertex() {
+		u := strings.TrimSpace(p.Base(Interactions))
+		if u != "" {
+			if pu, err := url.Parse(u); err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || pu.Host == "" {
+				return p, errors.New("the base URL must start with http:// or https://, not " + u)
+			}
+		}
+		q.Interactions = u
+	}
 	if len(q.Speaks()) == 0 {
 		return p, ErrNoURL
 	}
 	return q, nil
+}
+
+func detectProtocolsFor(p Provider) []Protocol {
+	if p.Interactions != "" && !p.IsVertex() && p.Account == nil {
+		return append(slices.Clone(detectProtocols), Interactions)
+	}
+	return detectProtocols
 }
 
 // detectOne is model's detection on proto as far as it can be told
@@ -273,12 +293,13 @@ func (p Provider) DetectModels(ctx context.Context, base string, models []string
 		ids = ids[:DetectMax]
 	}
 	ctx = q.ownRequests(q.Via(ctx), probelog.KindDetect)
+	protos := detectProtocolsFor(q)
 	out := make([]ModelDetection, len(ids))
 	sem := make(chan struct{}, DetectWide)
 	var wg sync.WaitGroup
 	for i, m := range ids {
-		out[i] = ModelDetection{Model: m, Results: make([]Detection, len(detectProtocols))}
-		for j, proto := range detectProtocols {
+		out[i] = ModelDetection{Model: m, Results: make([]Detection, len(protos))}
+		for j, proto := range protos {
 			d, ask := q.detectOne(proto, m, detectWait)
 			if ask != nil && catalog.ImagesAPI(m) {
 				d.Error, ask = "an image model: asked on the images API, not here", nil
@@ -306,8 +327,8 @@ func (p Provider) DetectModels(ctx context.Context, base string, models []string
 		}
 	}
 	wg.Wait()
-	sum := make([]Detection, len(detectProtocols))
-	for j := range detectProtocols {
+	sum := make([]Detection, len(protos))
+	for j := range protos {
 		sum[j] = out[0].Results[j]
 		for _, md := range out {
 			if md.Results[j].OK {
@@ -384,7 +405,7 @@ func detectModel(ids []string, proto Protocol) string {
 			return isClaude(id)
 		case Responses:
 			return openAIModel(id)
-		case Gemini:
+		case Gemini, Interactions:
 			return strings.Contains(strings.ToLower(id), "gemini")
 		}
 		return !isClaude(id)

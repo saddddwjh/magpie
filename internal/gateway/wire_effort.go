@@ -74,7 +74,7 @@ func noteRelayedGemini(ctx context.Context, to provider.Protocol, model string) 
 // its own: Gemini's and Code Assist's APIs, and a Gemini 3 or later on an
 // Anthropic or Chat relay.
 func geminiBound(to provider.Protocol, model string) bool {
-	return to == provider.Gemini || to == provider.CodeAssist ||
+	return to == provider.Gemini || to == provider.CodeAssist || to == provider.Interactions ||
 		(to == provider.Anthropic || to == provider.Chat) && geminiGeneration(strings.ToLower(model)) >= 3
 }
 
@@ -110,6 +110,8 @@ func geminiWireLevel(to provider.Protocol, body []byte) (string, bool) {
 	switch to {
 	case provider.Gemini:
 		v = topValue(body, "generationConfig").Get("thinkingConfig.thinkingLevel")
+	case provider.Interactions:
+		v = topValue(body, "generation_config").Get("thinking_level")
 	case provider.CodeAssist:
 		v = topValue(body, "request").Get("generationConfig.thinkingConfig.thinkingLevel")
 	case provider.Chat:

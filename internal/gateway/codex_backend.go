@@ -3108,7 +3108,7 @@ func codexInputAs(body []byte, magpieModel, native bool) (_ []byte, compact bool
 				// Nor Claude's block magpie carried in one (claudeseal),
 				// which OpenAI would refuse as invalid_encrypted_content:
 				// before magpie carried it, the item had nothing sealed
-				if enc, _ := it["encrypted_content"].(string); enc == "" || claudeseal.Is(enc) {
+				if enc, _ := it["encrypted_content"].(string); enc == "" || claudeseal.IsAny(enc) {
 					changed = true
 					continue
 				}
@@ -3185,7 +3185,7 @@ func codexInputItemChanges(it []byte, magpieModel, native bool) bool {
 			}
 		}
 		enc, _ := stringBytes(memberOrNil(it, "encrypted_content"))
-		return len(enc) == 0 || hasPrefix(enc, claudeseal.Mark)
+		return len(enc) == 0 || hasPrefix(enc, claudeseal.Mark) || hasPrefix(enc, claudeseal.InterMark)
 	}
 	return false
 }

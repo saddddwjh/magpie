@@ -704,3 +704,22 @@ func TestPortCodexRolloutsLeftKeepsItsOwnState(t *testing.T) {
 		t.Fatalf("not written: %s", got[0])
 	}
 }
+
+func TestPortCodexRolloutsStripsInteractionsSeal(t *testing.T) {
+	interSealed := claudeseal.SealInter([]byte(`{"type":"thought","signature":"sig-codex-inter"}`))
+	lines := []string{
+		`{"timestamp":"2026-10-30T07:05:40.551Z","type":"response_item","payload":{"type":"reasoning","id":"rs_18b3f2a9c1d2e3f40000002d","summary":[{"type":"summary_text","text":"plan"}],"encrypted_content":"` + interSealed + `"}}`,
+	}
+	home, path := portHome(t, lines, false)
+	res, err := PortCodexRollouts(context.Background(), home)
+	if err != nil || len(res.Rewritten) != 1 {
+		t.Fatalf("PortCodexRollouts: %+v, %v", res, err)
+	}
+	got := readRollout(t, path)
+	if strings.Contains(got[0], claudeseal.InterMark) {
+		t.Fatalf("Interactions seal leaked in portable rollout: %s", got[0])
+	}
+	if strings.Contains(got[0], `"encrypted_content"`) {
+		t.Fatalf("expected encrypted_content removed, got: %s", got[0])
+	}
+}

@@ -75,7 +75,7 @@ const modelUsage = `usage:
   magpie model id <provider/model> --reset       list it by the provider's own id again
   magpie model ids                               the models you list by an id of your own
   magpie model api <provider/model>... <api>     ask the model(s) on one API of the provider's: chat,
-                                                 responses, anthropic, gemini, or auto (--reset) for the
+                                                 responses, anthropic, gemini, interactions, or auto (--reset) for the
                                                  vendor's list and every URL it has (magpie model api --help)
   magpie model tier <provider/model> [fast|ultrafast|usual]
                                                  the speed it is sent at: Codex's Fast or Ultrafast, for every

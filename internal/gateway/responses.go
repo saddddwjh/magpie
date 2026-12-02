@@ -531,7 +531,11 @@ func readResponsesFor(body []byte, facts, keepInstructions bool) (*Request, erro
 					}
 				}
 				part := Part{Kind: Thinking, Text: b.String()}
-				if block, ours := claudeseal.Open(it.EncryptedContent); ours {
+				if step, ours := claudeseal.OpenInter(it.EncryptedContent); ours {
+					if step != nil {
+						part.Sealed, part.SealedBy = step, sealInteractions
+					}
+				} else if block, ours := claudeseal.Open(it.EncryptedContent); ours {
 					// Claude's block, which magpie gave the client to carry
 					// back: as Claude wrote it, and never to a Responses API
 					// (withoutClaudeSeals). One that can't be read is its
@@ -2195,11 +2199,14 @@ type responsesEncoder struct {
 	// sig is Claude's signature of the open reasoning item's block, which
 	// its encrypted_content carries back (claudeseal); bare is an item of
 	// a block signed with no text, opened with no summary part
-	sig    strings.Builder
-	bare   bool
-	output []any
-	col    collector
-	named  map[string]nsTool // the request's namespaced tools
+	sig  strings.Builder
+	bare bool
+	// interSealed holds a Google Interactions step JSON to write under
+	// claudeseal.InterMark when the open reasoning item closes.
+	interSealed json.RawMessage
+	output      []any
+	col         collector
+	named       map[string]nsTool // the request's namespaced tools
 	// call is the open function_call item's id and name, kept here: the
 	// collector's last part isn't it once a hidden thinking block (signed
 	// with no text, or redacted) has come after the call (#1786)
@@ -2361,7 +2368,9 @@ func (e *responsesEncoder) closeAs(sealed json.RawMessage) {
 			summary = append(summary, part)
 		}
 		m := map[string]any{"id": e.itemID, "type": "reasoning", "status": "completed", "summary": summary}
-		if e.sig.Len() > 0 {
+		if len(e.interSealed) > 0 {
+			m["encrypted_content"] = claudeseal.SealInter(e.interSealed)
+		} else if e.sig.Len() > 0 {
 			// Claude's block, signed, for the next request to give back
 			m["encrypted_content"] = claudeThinking(t, e.sig.String())
 		}
@@ -2389,7 +2398,7 @@ func (e *responsesEncoder) closeAs(sealed json.RawMessage) {
 	e.output = append(e.output, item)
 	// the open item's upstream id went with it
 	e.open, e.text, e.thinkUp = "", strings.Builder{}, ""
-	e.sig, e.bare = strings.Builder{}, false
+	e.sig, e.bare, e.interSealed = strings.Builder{}, false, nil
 }
 
 func (e *responsesEncoder) openItem(k Kind, prefix string, item map[string]any) {
@@ -2457,6 +2466,23 @@ func (e *responsesEncoder) event(ev Event) {
 		}
 		e.sig.WriteString(ev.Text)
 	case KSealed:
+		if ev.Name == sealInteractions {
+			if e.open == Thinking && !e.thinkNew {
+				e.interSealed = json.RawMessage(ev.Text)
+				e.closeItem()
+				break
+			}
+			e.closeItem()
+			e.item++
+			e.thinkNew, e.thinkID = false, ""
+			id := "rs_" + newID()
+			e.send("response.output_item.added", map[string]any{"output_index": e.item,
+				"item": map[string]any{"id": id, "type": "reasoning", "status": "in_progress", "summary": []any{}}})
+			item := map[string]any{"id": id, "type": "reasoning", "status": "completed", "summary": []any{}, "encrypted_content": claudeseal.SealInter([]byte(ev.Text))}
+			e.send("response.output_item.done", map[string]any{"output_index": e.item, "item": item})
+			e.output = append(e.output, item)
+			break
+		}
 		if ev.Name == sealAnthropic {
 			// Claude's redacted_thinking: an item with no summary, the
 			// block whole in its encrypted_content
@@ -2617,6 +2643,15 @@ func renderResponses(res Result, model string, named map[string]nsTool) []byte {
 				// Claude's redacted_thinking, whole, to come back (claudeseal)
 				output = append(output, map[string]any{"id": "rs_" + newID(), "type": "reasoning", "status": "completed",
 					"summary": []any{}, "encrypted_content": claudeseal.Seal(p.Sealed)})
+				continue
+			}
+			if p.sealedBy(sealInteractions) {
+				summary := []map[string]any{}
+				if p.Text != "" {
+					summary = append(summary, map[string]any{"type": "summary_text", "text": p.Text})
+				}
+				output = append(output, map[string]any{"id": "rs_" + newID(), "type": "reasoning", "status": "completed",
+					"summary": summary, "encrypted_content": claudeseal.SealInter(p.Sealed)})
 				continue
 			}
 			claude := p.SignedBy == sealAnthropic && p.Signature != ""

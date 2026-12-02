@@ -520,7 +520,7 @@ func renamesOf(ps []Provider, deleted []Deleted) Renames {
 		if p.Hidden {
 			continue
 		}
-		for _, u := range []string{p.Chat, p.Responses, p.Anthropic, p.Gemini, p.Decide} {
+		for _, u := range []string{p.Chat, p.Responses, p.Anthropic, p.Gemini, p.Interactions, p.Decide} {
 			h := HostOf(u)
 			// a provider's id (one stored by hand can have a dot, b.ai)
 			// is that provider's, never a host's
@@ -587,7 +587,7 @@ func FreeID(id string) string { return freeID(id) }
 // hasEndpoint: a provider of the user's, not a subscription's model picks.
 // Vertex AI's has none of the four: it is asked at its project's address.
 func hasEndpoint(p Provider) bool {
-	return p.Chat != "" || p.Responses != "" || p.Anthropic != "" || p.Gemini != "" || p.Decide != "" || p.IsVertex()
+	return p.Chat != "" || p.Responses != "" || p.Anthropic != "" || p.Gemini != "" || p.Interactions != "" || p.Decide != "" || p.IsVertex()
 }
 
 // deletedAt is the index in f.Deleted of the deleted provider whose calls

@@ -473,6 +473,7 @@ var zh = map[string]string{
 	"OpenAI Responses":                     "OpenAI Responses",
 	"Anthropic compatible (Messages)":      "Anthropic 兼容（Messages）",
 	"Gemini compatible":                    "Gemini 兼容",
+	"Gemini Interactions":                  "Gemini Interactions",
 	"folders":                              "文件夹",
 	"tokens":                               "token",
 	"cost":                                 "费用",

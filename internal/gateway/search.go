@@ -215,6 +215,9 @@ func searchModel(model string) bool {
 // searchesFor is searchesItself for one request: a Google sign-in's Gemini
 // searches by itself only for a request without function tools.
 func searchesFor(p provider.Provider, proto provider.Protocol, model string, req *Request) bool {
+	if proto == provider.Interactions {
+		return false
+	}
 	if proto == provider.Gemini && geminiKeySearches(p) {
 		return searchModel(model) && (len(req.Tools) == 0 || req.ToolChoice == "none")
 	}
@@ -1580,7 +1583,8 @@ func (s *Server) askTranslated(p provider.Provider, to provider.Protocol, model 
 	return func(ctx context.Context, req *Request) (<-chan Event, int, string) {
 		q := *req
 		q.Stream = true
-		res, actual, err := s.forwardTranslated(ctx, p, to, &q, model, in)
+		fctx, hopCap := withHopCapture(ctx)
+		res, actual, err := s.forwardTranslated(fctx, p, to, &q, model, in)
 		if err != nil {
 			return nil, 502, nameOnce(p, err.Error())
 		}
@@ -1600,6 +1604,9 @@ func (s *Server) askTranslated(p provider.Provider, to provider.Protocol, model 
 			res.Body.Close()
 			return nil, 502, p.Name + " " + didNotStream + ": " + provider.APIError(b, "unexpected reply")
 		}
+		if actual == provider.Interactions {
+			res.Body = readCloser{rd, res.Body}
+		}
 		events := make(chan Event, 16)
 		// read here, on the request's goroutine: the reader below can
 		// outlive the request (#5973)
@@ -1607,7 +1614,6 @@ func (s *Server) askTranslated(p provider.Provider, to provider.Protocol, model 
 		go func() {
 			defer close(events)
 			defer res.Body.Close()
-			dec := decoderFor(p, actual, q.Tools)
 			send := func(ev Event) error {
 				select {
 				case events <- ev:
@@ -1628,6 +1634,41 @@ func (s *Server) askTranslated(p provider.Provider, to provider.Protocol, model 
 					told = time.Now()
 				}
 			})
+			if actual == provider.Interactions {
+				run := s.runInteractionsHops(ctx, hopCap, p, model, res, false, nil, nil, func() {
+					mu.Lock()
+					defer mu.Unlock()
+					heard()
+					if failed == nil && time.Since(told) >= gap {
+						failed = send(Event{Kind: KAlive})
+						told = time.Now()
+					}
+				}, func(ev Event) {
+					mu.Lock()
+					defer mu.Unlock()
+					heard()
+					if failed == nil {
+						failed = send(ev)
+						told = time.Now()
+					}
+				})
+				stopKeep()
+				if failed == nil && ctx.Err() == nil {
+					if run.errEvent != nil {
+						if run.hasUsage {
+							_ = send(Event{Kind: KUsage, Usage: run.usage})
+						}
+						_ = send(*run.errEvent)
+					} else if run.err != nil {
+						if run.hasUsage {
+							_ = send(Event{Kind: KUsage, Usage: run.usage})
+						}
+						_ = send(Event{Kind: KError, Text: nameOnce(p, run.err.Error())})
+					}
+				}
+				return
+			}
+			dec := decoderFor(p, actual, q.Tools)
 			err := readSSEAlive(rd, func(_, data string) error {
 				mu.Lock()
 				defer mu.Unlock()

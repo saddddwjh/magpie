@@ -79,6 +79,7 @@ func withMaxOutput(proto provider.Protocol, body []byte, limit int) []byte {
 			Budget int    `json:"budget_tokens"`
 		} `json:"thinking"`
 		GenerationConfig map[string]any `json:"generationConfig"`
+		GenerationSnake  map[string]any `json:"generation_config"`
 	}
 	if limit <= 0 || json.Unmarshal(body, &v) != nil {
 		return body
@@ -113,6 +114,11 @@ func withMaxOutput(proto provider.Protocol, body []byte, limit int) []byte {
 		if n, ok := v.GenerationConfig["maxOutputTokens"].(float64); ok && int(n) > limit {
 			v.GenerationConfig["maxOutputTokens"] = limit
 			fields["generationConfig"] = v.GenerationConfig
+		}
+	case provider.Interactions:
+		if n, ok := v.GenerationSnake["max_output_tokens"].(float64); ok && int(n) > limit {
+			v.GenerationSnake["max_output_tokens"] = limit
+			fields["generation_config"] = v.GenerationSnake
 		}
 	}
 	if len(fields) == 0 {
@@ -244,6 +250,21 @@ func withReplyCap(proto provider.Protocol, body []byte, limit int) ([]byte, bool
 		}
 		m["maxOutputTokens"] = limit
 		return withFields(body, map[string]any{"generationConfig": m}), true
+	case provider.Interactions:
+		gc := topGet(body, "generation_config")
+		if gc.Get("max_output_tokens").Exists() {
+			return nil, false
+		}
+		m := map[string]any{}
+		if gc.IsObject() {
+			dec := json.NewDecoder(strings.NewReader(gc.Raw))
+			dec.UseNumber()
+			if dec.Decode(&m) != nil {
+				return nil, false
+			}
+		}
+		m["max_output_tokens"] = limit
+		return withFields(body, map[string]any{"generation_config": m}), true
 	default:
 		// Anthropic's always names one
 		return nil, false
@@ -262,6 +283,8 @@ func namesOutput(proto provider.Protocol, body []byte) bool {
 		return topGet(body, "max_tokens").Exists()
 	case provider.Gemini:
 		return topGet(body, "generationConfig").Get("maxOutputTokens").Exists()
+	case provider.Interactions:
+		return topGet(body, "generation_config").Get("max_output_tokens").Exists()
 	}
 	return true
 }

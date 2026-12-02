@@ -100,6 +100,7 @@ func upstreamStop(b []byte) string {
 	}
 	var v struct {
 		Type       string `json:"type"`
+		EventType  string `json:"event_type"`
 		StopReason string `json:"stop_reason"`
 		Delta      struct {
 			StopReason string `json:"stop_reason"`
@@ -113,6 +114,9 @@ func upstreamStop(b []byte) string {
 				Reason string `json:"reason"`
 			} `json:"incomplete_details"`
 		} `json:"response"`
+		Interaction struct {
+			Status string `json:"status"`
+		} `json:"interaction"`
 	}
 	if json.Unmarshal(b, &v) != nil {
 		return ""
@@ -122,6 +126,8 @@ func upstreamStop(b []byte) string {
 		return v.Delta.StopReason
 	case v.StopReason != "":
 		return v.StopReason
+	case v.EventType == "interaction.completed" && v.Interaction.Status != "":
+		return v.Interaction.Status
 	case strings.HasPrefix(v.Type, "response.") && v.Response.Status != "" && v.Response.Status != "in_progress" && v.Response.Status != "queued":
 		if d := v.Response.IncompleteDetails; d != nil && d.Reason != "" {
 			return v.Response.Status + ": " + d.Reason
@@ -153,6 +159,9 @@ func replyEnds(proto provider.Protocol, data, stop string) bool {
 	case proto == provider.Responses:
 		t := eventType(data)
 		return t == "error" || strings.HasPrefix(t, "response.") && (lastEvent(t) || stop != "")
+	case proto == provider.Interactions:
+		t := interactionsEventType(data)
+		return t == "interaction.completed" || t == "error"
 	case geminiKin(proto):
 		return stop != "" || geminiEnds([]byte(data))
 	}

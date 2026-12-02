@@ -204,6 +204,9 @@ func readChat(body []byte, facts bool) (*Request, error) {
 					msg.Parts = append(msg.Parts, Part{Kind: Text, Signature: sig})
 				}
 			}
+			if rawTurn := interactionsTurnCarrier(m.ReasoningDetails); len(rawTurn) > 0 {
+				msg.Parts = append(msg.Parts, Part{Kind: Thinking, Sealed: rawTurn, SealedBy: sealInteractionsTurn})
+			}
 			for _, tc := range m.ToolCalls {
 				msg.Parts = append(msg.Parts, Part{Kind: ToolCall, ID: tc.ID, Name: tc.Function.Name, Args: parseArgs(tc.Function.Arguments),
 					Signature: googleSignature(tc.ExtraContent)})
@@ -1943,6 +1946,13 @@ func (e *chatEncoder) event(ev Event) {
 			e.chunk(map[string]any{"reasoning_details": []any{textSigDetail(ev.Text, e.sigs)}}, nil, nil)
 			e.sigs++
 		}
+	case KSealed:
+		if ev.Name == sealInteractionsTurn && ev.Text != "" {
+			if d := interSigDetail(ev.Text, e.sigs); d != nil {
+				e.chunk(map[string]any{"reasoning_details": []any{d}}, nil, nil)
+				e.sigs++
+			}
+		}
 	case KToolStart:
 		e.tool++
 		id := ev.ID
@@ -2010,7 +2020,13 @@ func renderChat(res Result, model string) []byte {
 				msg["content"] = msg["content"].(string) + p.Text
 			}
 		case Thinking:
-			think += p.Text
+			if p.sealedBy(sealInteractionsTurn) {
+				if d := interSigDetail(string(p.Sealed), len(details)); d != nil {
+					details = append(details, d)
+				}
+			} else {
+				think += p.Text
+			}
 		case ToolCall:
 			id := p.ID
 			if id == "" {

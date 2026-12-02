@@ -304,7 +304,7 @@ type capImage struct {
 // historyOf is where a protocol's conversation sits in its body.
 func historyOf(to provider.Protocol) string {
 	switch to {
-	case provider.Responses:
+	case provider.Responses, provider.Interactions:
 		return "input"
 	case provider.Gemini:
 		return "contents"
@@ -330,7 +330,7 @@ func imageWithText(to provider.Protocol, part gjson.Result, said string) string 
 		if t := part.Get("type").String(); t == "image_url" || t == "input_image" {
 			return `{"type":"text","text":` + string(text) + `}`
 		}
-	case provider.Anthropic:
+	case provider.Anthropic, provider.Interactions:
 		if part.Get("type").String() == "image" {
 			return `{"type":"text","text":` + string(text) + `}`
 		}
@@ -353,6 +353,21 @@ func imageWithText(to provider.Protocol, part gjson.Result, said string) string 
 func latestUser(to provider.Protocol, items []gjson.Result) int {
 	for i := len(items) - 1; i >= 0; i-- {
 		it := items[i]
+		if to == provider.Interactions {
+			if it.Get("type").String() != "user_input" {
+				continue
+			}
+			content := it.Get("content")
+			said := ""
+			content.ForEach(func(_, part gjson.Result) bool {
+				said += part.Get("text").String()
+				return true
+			})
+			if strings.TrimSpace(said) != strings.TrimSpace(codexCompactPrompt) {
+				return i
+			}
+			continue
+		}
 		if it.Get("role").String() != "user" {
 			continue
 		}

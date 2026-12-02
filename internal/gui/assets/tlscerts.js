@@ -137,9 +137,9 @@ function addressesRow(p, draft) {
 
 function pinRow({ p, pr, draft, certTakes, addressOf, asTyped, show, save }) {
   const host = (u) => { try { return new URL(String(u).trim()).hostname.toLowerCase(); } catch { return ""; } };
-  const own = new Set([pr?.chat, pr?.responses, pr?.anthropic, pr?.decide, ...(pr?.regions || []).flatMap((r) => [r.chat, r.responses, r.anthropic])].filter(Boolean).map(host));
+  const own = new Set([pr?.chat, pr?.responses, pr?.anthropic, pr?.gemini, pr?.interactions, pr?.decide, ...(pr?.regions || []).flatMap((r) => [r.chat, r.responses, r.anthropic])].filter(Boolean).map(host));
   const addrs = () => {
-    const us = ["chat", "responses", "anthropic", "gemini", "decide"].map(addressOf).filter((u) => /^\s*https:\/\//i.test(u));
+    const us = ["chat", "responses", "anthropic", "gemini", "interactions", "decide"].map(addressOf).filter((u) => /^\s*https:\/\//i.test(u));
     return certTakes() ? us : us.filter((u) => host(u) && !own.has(host(u)));
   };
   const pin = el("div", "server-pin");

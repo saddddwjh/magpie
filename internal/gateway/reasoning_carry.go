@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -81,18 +82,34 @@ func reasonedID(id string, items []json.RawMessage) string {
 // the reasoning items it refers to (none when magpie no longer has them).
 // Any other id comes back as it is.
 func unreasonedID(id string) (string, []json.RawMessage) {
+	own, items, _ := unreasonedCarrier(id)
+	return own, items
+}
+
+// unreasonedCarrier splits a __rk carrier suffix off id and distinguishes
+// legacy untagged Responses arrays ('[') from typed Interactions turn bundles
+// ('{'). Even when the cached payload has expired, the call's own id is
+// restored.
+func unreasonedCarrier(id string) (string, []json.RawMessage, json.RawMessage) {
 	at := len(id) - reasonKeyLen - len(reasonTail)
 	if at < 1 || id[at:at+len(reasonTail)] != reasonTail {
-		return id, nil
+		return id, nil, nil
 	}
 	own, key := id[:at], id[at+len(reasonTail):]
-	var items []json.RawMessage
 	if kept := keptSignature(key); kept != "" {
-		if json.Unmarshal([]byte(kept), &items) != nil {
-			items = nil
+		trimmed := bytes.TrimSpace([]byte(kept))
+		if len(trimmed) > 0 && trimmed[0] == '[' {
+			var items []json.RawMessage
+			if json.Unmarshal(trimmed, &items) == nil {
+				return own, items, nil
+			}
+		} else if len(trimmed) > 0 && trimmed[0] == '{' {
+			if _, ok := decodeCarriedTurn(trimmed); ok {
+				return own, nil, json.RawMessage(trimmed)
+			}
 		}
 	}
-	return own, items
+	return own, nil, nil
 }
 
 // carryReasoning is dec for a client of from, with the sealed reasoning a
@@ -129,17 +146,25 @@ func carryReasoning(dec func(string, func(Event)) error, from, actual provider.P
 func unreasonCalls(r *Request) {
 	for i, m := range r.Messages {
 		var parts, lead []Part
+		hasInterTurn := false
+		for _, p := range m.Parts {
+			if p.Kind == Thinking && p.sealedBy(sealInteractionsTurn) {
+				hasInterTurn = true
+				break
+			}
+		}
 		for j, p := range m.Parts {
 			var items []json.RawMessage
+			var interTurn json.RawMessage
 			switch p.Kind {
 			case ToolCall:
-				id, its := unreasonedID(p.ID)
+				id, its, turn := unreasonedCarrier(p.ID)
 				if id == p.ID {
 					continue
 				}
-				p.ID, items = id, its
+				p.ID, items, interTurn = id, its, turn
 			case ToolResult:
-				id, _ := unreasonedID(p.CallID)
+				id, _, _ := unreasonedCarrier(p.CallID)
 				if id == p.CallID {
 					continue
 				}
@@ -153,6 +178,10 @@ func unreasonCalls(r *Request) {
 			parts[j] = p
 			for _, it := range items {
 				lead = append(lead, Part{Kind: Thinking, Sealed: it, SealedBy: sealResponses})
+			}
+			if len(interTurn) > 0 && !hasInterTurn {
+				lead = append(lead, Part{Kind: Thinking, Sealed: interTurn, SealedBy: sealInteractionsTurn})
+				hasInterTurn = true
 			}
 		}
 		if parts != nil {

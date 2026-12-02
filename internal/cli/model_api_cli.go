@@ -20,7 +20,7 @@ import (
 const apiUsage = `usage:
   magpie model api <provider/model>              the API the model is asked on, and the ones its provider has
   magpie model api <provider/model>... <api>     ask the model(s) on this API: chat, responses, anthropic,
-                                                 gemini, or decide (System One: a decision model a routing
+                                                 gemini, interactions, or decide (System One: a decision model a routing
                                                  group asks as a turn begins); auto leaves it to the vendor's
                                                  list and every URL the provider has, as by default
   magpie model api <provider/model>... --reset   the same as auto
@@ -30,7 +30,7 @@ const apiUsage = `usage:
   It is the provider editor's "API this model is asked on", under Model settings, and is
   saved the same way: the app, a running gateway and the agents' model lists go by it at once.
   The provider needs a URL for the API (More endpoints in its editor), and at least two of
-  chat, responses, anthropic and gemini, or a System One URL beside one of them, for there
+  chat, responses, anthropic, gemini and interactions, or a System One URL beside one of them, for there
   to be a choice. Several models in one command
   are all checked first: a model the provider doesn't list, or an API it has no URL for, refuses
   the whole command, and nothing is written.
@@ -42,12 +42,12 @@ const apiUsage = `usage:
 
 // apiNames are the APIs a model can be set to be asked on, in the
 // editor's order.
-var apiNames = []provider.Protocol{provider.Chat, provider.Responses, provider.Anthropic, provider.Gemini, provider.DecideAPI}
+var apiNames = []provider.Protocol{provider.Chat, provider.Responses, provider.Anthropic, provider.Gemini, provider.Interactions, provider.DecideAPI}
 
 // apiLabels are the editor's names of them.
 var apiLabels = map[provider.Protocol]string{
 	provider.Chat: "Chat", provider.Responses: "Responses", provider.Anthropic: "Anthropic", provider.Gemini: "Gemini",
-	provider.DecideAPI: "System One",
+	provider.Interactions: "Interactions", provider.DecideAPI: "System One",
 }
 
 // apiChoices are the APIs one of p's models can be asked on alone, as the
@@ -97,7 +97,7 @@ func modelAPICmd(args []string) error {
 	if isReset([]string{val}) || val == provider.Auto {
 		val = ""
 	} else if !slices.Contains(apiNames, provider.Protocol(val)) {
-		return fmt.Errorf("a model's API is chat, responses, anthropic, gemini, decide or auto, not %q\n\n%s", args[len(args)-1], apiUsage)
+		return fmt.Errorf("a model's API is chat, responses, anthropic, gemini, interactions, decide or auto, not %q\n\n%s", args[len(args)-1], apiUsage)
 	}
 	// every model is checked before any is written
 	type one struct {

@@ -127,12 +127,14 @@ const AIStudioGemini = "https://generativelanguage.googleapis.com/v1beta"
 // (GeminiFilled): a Gemini URL of the provider's own is kept, and one the
 // user cleared stays empty.
 func (p *Provider) aiStudioNative() {
-	if p.GeminiFilled || p.Account != nil || !strings.EqualFold(p.Chat, AIStudioChat) {
+	if p.Account != nil || !strings.EqualFold(p.Chat, AIStudioChat) {
 		return
 	}
-	// one filled in before it was recorded is recorded as it is
-	if p.Gemini == "" || strings.EqualFold(p.Gemini, AIStudioGemini) {
+	if !p.GeminiFilled && (p.Gemini == "" || strings.EqualFold(p.Gemini, AIStudioGemini)) {
 		p.Gemini, p.GeminiFilled = AIStudioGemini, true
+	}
+	if !p.InteractionsFilled && (p.Interactions == "" || strings.EqualFold(p.Interactions, AIStudioGemini)) {
+		p.Interactions, p.InteractionsFilled = AIStudioGemini, true
 	}
 }
 

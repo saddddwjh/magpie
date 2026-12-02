@@ -107,13 +107,13 @@ func importFromQuery(q url.Values) (Provider, error) {
 		if p.Name == "" {
 			return Provider{}, errors.New("the link names no provider: it needs preset= or name=")
 		}
-		for k, dst := range map[string]*string{"chat": &p.Chat, "responses": &p.Responses, "anthropic": &p.Anthropic, "gemini": &p.Gemini} {
+		for k, dst := range map[string]*string{"chat": &p.Chat, "responses": &p.Responses, "anthropic": &p.Anthropic, "gemini": &p.Gemini, "interactions": &p.Interactions} {
 			if *dst, err = endpoint(k, get(k)); err != nil {
 				return Provider{}, err
 			}
 		}
-		if p.Chat == "" && p.Responses == "" && p.Anthropic == "" && p.Gemini == "" {
-			return Provider{}, errors.New("the link gives no base URL: it needs chat=, responses=, anthropic= or gemini=")
+		if p.Chat == "" && p.Responses == "" && p.Anthropic == "" && p.Gemini == "" && p.Interactions == "" {
+			return Provider{}, errors.New("the link gives no base URL: it needs chat=, responses=, anthropic=, gemini= or interactions=")
 		}
 		if p.Catalog != "" && p.Catalog != Slug(p.Catalog) {
 			p.Catalog = ""
@@ -190,7 +190,7 @@ func linkBalance(p *Provider, raw, path, method string) error {
 		return errorf("the link's balance= must be an https URL: %q", raw)
 	}
 	same := false
-	for _, ep := range []string{p.Chat, p.Responses, p.Anthropic, p.Gemini} {
+	for _, ep := range []string{p.Chat, p.Responses, p.Anthropic, p.Gemini, p.Interactions} {
 		if e, err := url.Parse(ep); err == nil && ep != "" && strings.EqualFold(e.Host, u.Host) {
 			same = true
 		}

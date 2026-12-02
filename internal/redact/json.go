@@ -71,7 +71,7 @@ var signatureKeys = []string{"signature", "thoughtSignature", "thought_signature
 // says to the model (definitions).
 func scan(body []byte) (signed, args, defs []string) {
 	found := false
-	for _, k := range append(signatureKeys, "functionCall", "function_call", "functionResponse", "function_response", "arguments") {
+	for _, k := range append(signatureKeys, "functionCall", "function_call", "functionResponse", "function_response", "function_result", "arguments") {
 		found = found || bytes.Contains(body, []byte(`"`+k+`"`))
 	}
 	// a type that ends so (mcp_tool_use, custom_tool_call), without the
@@ -98,7 +98,7 @@ func scan(body []byte) (signed, args, defs []string) {
 			}
 			t, _ := x["type"].(string)
 			for k, c := range x {
-				if toolArgs(t, key, k) || k == "response" && (key == "functionResponse" || key == "function_response") {
+				if toolArgs(t, key, k) || k == "response" && (key == "functionResponse" || key == "function_response") || t == "function_result" && k == "result" {
 					args = append(args, join(path, k))
 					continue
 				}
@@ -204,7 +204,7 @@ func sealed(x map[string]any) bool {
 			continue
 		}
 		if k == "thoughtSignature" || k == "thought_signature" ||
-			t == "thinking" || t == "reasoning" || strings.HasPrefix(t, "reasoning.") {
+			t == "thinking" || t == "reasoning" || t == "thought" || strings.HasPrefix(t, "reasoning.") {
 			return true
 		}
 	}

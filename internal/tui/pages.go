@@ -540,6 +540,7 @@ var customAPIs = []customAPI{
 	{"custom-responses", "OpenAI Responses", "https://api.example.com/v1", func(p *provider.Provider, u string) { p.Responses = u }},
 	{"custom-anthropic", "Anthropic compatible (Messages)", "https://api.example.com", func(p *provider.Provider, u string) { p.Anthropic = u }},
 	{"custom-gemini", "Gemini compatible", "https://api.example.com/v1beta", func(p *provider.Provider, u string) { p.Gemini = u }},
+	{"custom-interactions", "Gemini Interactions", "https://api.example.com/v1beta", func(p *provider.Provider, u string) { p.Interactions = u }},
 }
 
 // customURLAsk asks for the base URL of a provider of the user's own on
@@ -591,8 +592,10 @@ func customURLOf(p provider.Provider, api customAPI) string {
 		return p.Responses
 	case "custom-anthropic":
 		return p.Anthropic
+	case "custom-gemini":
+		return p.Gemini
 	}
-	return p.Gemini
+	return p.Interactions
 }
 
 // customURLsAsk asks for each of p's base URLs in turn, the one it has

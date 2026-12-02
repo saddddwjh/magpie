@@ -6,7 +6,7 @@ import (
 	"github.com/yetone/magpie/internal/provider"
 )
 
-const endpointRateUsage = "magpie provider endpoint-rate <id> [chat|responses|anthropic|gemini [rate|default]]"
+const endpointRateUsage = "magpie provider endpoint-rate <id> [chat|responses|anthropic|gemini|interactions [rate|default]]"
 
 // endpointRateCmd shows, or sets, the price rate each of a provider's APIs
 // bills at (@iXerol on X: one router's key serves OpenAI's models and
@@ -46,7 +46,7 @@ func endpointRateCmd(rest []string) error {
 		eps = []provider.Protocol{ep}
 	}
 	if len(eps) == 0 {
-		fmt.Println(muted.Render(p.Name + " has no API of the four"))
+		fmt.Println(muted.Render(p.Name + " has no conversation API"))
 		return nil
 	}
 	for _, ep := range eps {

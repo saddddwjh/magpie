@@ -54,7 +54,7 @@ func claudePart(block json.RawMessage, summary Part) Part {
 // redacted) goes. Every other item, and a body with none, goes byte for
 // byte.
 func withoutClaudeSeals(body []byte) []byte {
-	if !bodyHas(body, claudeseal.Mark) {
+	if !bodyHas(body, claudeseal.Mark) && !bodyHas(body, claudeseal.InterMark) {
 		return body
 	}
 	var q map[string]json.RawMessage
@@ -66,7 +66,7 @@ func withoutClaudeSeals(body []byte) []byte {
 	changed := false
 	for _, it := range input {
 		r := gjson.ParseBytes(it)
-		if r.Get("type").String() != "reasoning" || !claudeseal.Is(r.Get("encrypted_content").String()) {
+		if r.Get("type").String() != "reasoning" || !claudeseal.IsAny(r.Get("encrypted_content").String()) {
 			out = append(out, it)
 			continue
 		}

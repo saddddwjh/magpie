@@ -195,7 +195,7 @@ const commandCodeHost = "api.commandcode.ai"
 // a failed read is a cut there.
 func saysItsEnd(p provider.Provider, proto provider.Protocol, model string) bool {
 	switch {
-	case proto == provider.Anthropic, proto == provider.Responses, geminiKin(proto):
+	case proto == provider.Anthropic, proto == provider.Responses, proto == provider.Interactions, geminiKin(proto):
 		return true
 	case proto == provider.Chat:
 		return geminiCompat(p.VendorHost(), model) || p.VendorHost() == commandCodeHost
@@ -515,6 +515,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 	// try's reasoning was found stuck in a loop before it had, and it is
 	// let go to ask again (loopReasks)
 	var spoke, relooped bool
+	var onInteractions bool
 	// spent: this try spent some of the reply's tokens (endsAtProbeCap)
 	var spent bool
 	var summaryUpstream bool
@@ -524,7 +525,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			// only reasoning nobody acts on: a text or a call the agent
 			// has would be said twice, and a continuation's prefill would
 			// be asked to go on with the loop
-			if !t.reasoning || spoke || cont.resume || reasks >= loopReasks || r.Context().Err() != nil || p.PassesErrors() {
+			if onInteractions || !t.reasoning || spoke || cont.resume || reasks >= loopReasks || r.Context().Err() != nil || p.PassesErrors() {
 				return false
 			}
 			reasks++
@@ -615,11 +616,13 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 		failed, failedCode, failedStatus, cut, serr = "", "", 0, false, nil
 		errNamed, spent = 0, false
 		var held func() // what a textCallSee of this try holds back
+		interNoRetry := false
 		req := request
 		if cont.resume {
 			req = cont.request(request)
 		}
-		res, actual, err := s.forwardTranslated(r.Context(), p, to, req, model, r.Header)
+		fctx, hopCap := withHopCapture(r.Context())
+		res, actual, err := s.forwardTranslated(fctx, p, to, req, model, r.Header)
 		if err != nil {
 			if !cont.resume {
 				return writeError(w, from, 502, nameOnce(p, err.Error())), err.Error()
@@ -628,7 +631,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 		}
 		if err == nil {
 			u.RequestID = requestID(res.Header)
-			summaryUpstream = actual == provider.Responses || actual == provider.Gemini || actual == provider.CodeAssist
+			summaryUpstream = actual == provider.Responses || actual == provider.Gemini || actual == provider.CodeAssist || actual == provider.Interactions
 			empty, counts = emptyFails(actual), repliesCounted(actual)
 			voids = cutVoidAt(actual)
 		}
@@ -671,103 +674,171 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 			}
 		}
 		if err == nil && res.StatusCode < 400 {
-			rd, sse := eventStream(res)
-			if !sse {
-				// the provider ignored stream:true; read the whole reply as
-				// one event stream would be wrong, so give up cleanly
-				b, _ := io.ReadAll(io.LimitReader(rd, 1<<20))
-				res.Body.Close()
-				failed = p.Name + " " + didNotStream + ": " + provider.APIError(b, "unexpected reply")
-				if !cont.resume {
-					return writeError(w, from, 502, failed), failed
-				}
-			} else {
-				dec := carryReasoning(decoderFor(p, actual, request.Tools), from, actual, sealerIn(r.Context(), p))
+			onInteractions = actual == provider.Interactions
+			if actual == provider.Interactions {
 				attemptSee := see
 				if names := textCallNames(request.Tools); names != nil {
 					t := &textCallSee{names: names, see: see}
 					attemptSee, held = t.event, t.release
 				}
-				ended := false // the upstream said its reply ended
-				var tail chatTail
-				var found searchTally // the searches it ran by itself
-				// the client is kept alive while the upstream says
-				// nothing at all, its first event yet to come too: the
-				// upstream's 200 is in, and a holdWriter holds what is
-				// written for another candidate to answer still
 				var wmu sync.Mutex
 				heard, stopKeep := keepThroughSilence(keepaliveEvery, &wmu, func() {
 					if failed == "" && !cut && !relooped && sw.quiet() >= keepaliveEvery/2 {
 						enc.keepalive()
 					}
 				})
-				serr = readSSEAlive(rd, func(_, data string) error {
+				abort := func() bool {
+					if h, ok := w.(*holdWriter); ok {
+						h.mu.Lock()
+						stopped := h.ended || h.looped != "" || h.relooped
+						h.mu.Unlock()
+						return stopped
+					}
+					return false
+				}
+				run := s.runInteractionsHops(r.Context(), hopCap, p, model, res, from == provider.Chat, abort, func(data string) {
 					wmu.Lock()
 					defer wmu.Unlock()
 					heard()
-					tail.see([]byte(data))
-					found.see(actual, []byte(data))
 					st := upstreamStop([]byte(data))
-					u.add(Usage{Upstream: upstreamOf([]byte(data)), Stop: st, Tier: upstreamTier([]byte(data)), searches: found.count()})
-					ended = ended || replyEnds(actual, data, st)
-					if err := dec(data, attemptSee); err != nil {
-						return err
-					}
-					if cut || relooped {
-						return errStreamCut
-					}
-					if saidOver(actual, data) {
-						// the upstream's own end: what the reply has is
-						// whole, hold or not (#5936)
-						return errDoneSaid
-					}
-					return nil
+					u.add(Usage{Upstream: upstreamOf([]byte(data)), Stop: st, Tier: upstreamTier([]byte(data))})
 				}, func() {
 					wmu.Lock()
 					defer wmu.Unlock()
 					heard()
 					alive()
+				}, func(ev Event) {
+					wmu.Lock()
+					defer wmu.Unlock()
+					heard()
+					attemptSee(ev)
 				})
 				stopKeep()
-				res.Body.Close()
-				if errors.Is(serr, errStreamCut) || errors.Is(serr, errDoneSaid) {
-					// a cut's error event is in hand; a [DONE] said
-					// the reply over: neither is the read's to fail on
-					serr = nil
+				interNoRetry = run.noRetry
+				if run.errEvent != nil {
+					if run.hasUsage {
+						u.add(run.usage.after(before, false))
+					}
+					if run.noRetry {
+						failed, failedCode, failedStatus, errNamed = run.errEvent.Text, run.errEvent.Code, run.errEvent.Status, run.errEvent.Status
+						if !errSent {
+							enc.event(*run.errEvent)
+							errSent = true
+						}
+					} else {
+						attemptSee(*run.errEvent)
+					}
+				} else if run.err != nil {
+					if run.hasUsage {
+						u.add(run.usage.after(before, false))
+					}
+					serr = run.err
 				}
-				// a Chat reply that carried nothing at all but counted
-				// its usage is an empty one (chatTail.void), told below,
-				// not a cut nor one whose finish_reason alone was lost
-				if serr == nil && failed == "" && !ended && !relooped &&
-					!(actual == provider.Chat && tail.void() && tail.usage) &&
-					saysItsEnd(p, actual, model) && r.Context().Err() == nil {
-					// an Anthropic stream that just stopped — no
-					// stop_reason, no message_stop — or a Responses one
-					// with no response.completed is a reply cut short,
-					// not a finished one: a relay's (蓝猫 on Discord)
-					// read as whole ended the agent's turn a few words
-					// in, with nothing to say why, and a Responses reply
-					// whole would say completed it never said. A Gemini
-					// one is told by its finishReason (geminiEnds, #1643)
-					serr = errEndedShort
-					if fin := tail.finish(); actual == provider.Chat && fin != "" {
-						// Gemini's OpenAI-compatible API lost only the
-						// finish_reason after its generation was done
-						u.add(Usage{Stop: fin})
-						serr = dec(string(finishChunk(fin)), attemptSee)
-					} else if endsAtProbeCap(actual, req.MaxTokens, spent) {
-						// a short probe's reply that stopped at its own
-						// small limit with no end said (plugins#827):
-						// ended at its length, as the vendor should have
-						// said
-						u.add(Usage{Stop: "length"})
+			} else {
+				rd, sse := eventStream(res)
+				if !sse {
+					// the provider ignored stream:true; read the whole reply as
+					// one event stream would be wrong, so give up cleanly
+					b, _ := io.ReadAll(io.LimitReader(rd, 1<<20))
+					res.Body.Close()
+					failed = p.Name + " " + didNotStream + ": " + provider.APIError(b, "unexpected reply")
+					if !cont.resume {
+						return writeError(w, from, 502, failed), failed
+					}
+				} else {
+					dec := carryReasoning(decoderFor(p, actual, request.Tools), from, actual, sealerIn(r.Context(), p))
+					attemptSee := see
+					if names := textCallNames(request.Tools); names != nil {
+						t := &textCallSee{names: names, see: see}
+						attemptSee, held = t.event, t.release
+					}
+					ended := false // the upstream said its reply ended
+					var tail chatTail
+					var found searchTally // the searches it ran by itself
+					// the client is kept alive while the upstream says
+					// nothing at all, its first event yet to come too: the
+					// upstream's 200 is in, and a holdWriter holds what is
+					// written for another candidate to answer still
+					var wmu sync.Mutex
+					heard, stopKeep := keepThroughSilence(keepaliveEvery, &wmu, func() {
+						if failed == "" && !cut && !relooped && sw.quiet() >= keepaliveEvery/2 {
+							enc.keepalive()
+						}
+					})
+					serr = readSSEAlive(rd, func(_, data string) error {
+						wmu.Lock()
+						defer wmu.Unlock()
+						heard()
+						tail.see([]byte(data))
+						found.see(actual, []byte(data))
+						st := upstreamStop([]byte(data))
+						u.add(Usage{Upstream: upstreamOf([]byte(data)), Stop: st, Tier: upstreamTier([]byte(data)), searches: found.count()})
+						ended = ended || replyEnds(actual, data, st)
+						if err := dec(data, attemptSee); err != nil {
+							return err
+						}
+						if cut || relooped {
+							return errStreamCut
+						}
+						if saidOver(actual, data) {
+							// the upstream's own end: what the reply has is
+							// whole, hold or not (#5936)
+							return errDoneSaid
+						}
+						return nil
+					}, func() {
+						wmu.Lock()
+						defer wmu.Unlock()
+						heard()
+						alive()
+					})
+					stopKeep()
+					res.Body.Close()
+					if errors.Is(serr, errStreamCut) || errors.Is(serr, errDoneSaid) {
+						// a cut's error event is in hand; a [DONE] said
+						// the reply over: neither is the read's to fail on
 						serr = nil
-						attemptSee(Event{Kind: KStop, Stop: "length"})
+					}
+					// a Chat reply that carried nothing at all but counted
+					// its usage is an empty one (chatTail.void), told below,
+					// not a cut nor one whose finish_reason alone was lost
+					if serr == nil && failed == "" && !ended && !relooped &&
+						!(actual == provider.Chat && tail.void() && tail.usage) &&
+						saysItsEnd(p, actual, model) && r.Context().Err() == nil {
+						// an Anthropic stream that just stopped — no
+						// stop_reason, no message_stop — or a Responses one
+						// with no response.completed is a reply cut short,
+						// not a finished one: a relay's (蓝猫 on Discord)
+						// read as whole ended the agent's turn a few words
+						// in, with nothing to say why, and a Responses reply
+						// whole would say completed it never said. A Gemini
+						// one is told by its finishReason (geminiEnds, #1643)
+						serr = errEndedShort
+						if fin := tail.finish(); actual == provider.Chat && fin != "" {
+							// Gemini's OpenAI-compatible API lost only the
+							// finish_reason after its generation was done
+							u.add(Usage{Stop: fin})
+							serr = dec(string(finishChunk(fin)), attemptSee)
+						} else if endsAtProbeCap(actual, req.MaxTokens, spent) {
+							// a short probe's reply that stopped at its own
+							// small limit with no end said (plugins#827):
+							// ended at its length, as the vendor should have
+							// said
+							u.add(Usage{Stop: "length"})
+							serr = nil
+							attemptSee(Event{Kind: KStop, Stop: "length"})
+						}
 					}
 				}
 			}
 		}
-		if relooped {
+		if interNoRetry && (serr != nil || failed != "" || relooped) {
+			if held != nil {
+				held()
+			}
+			break
+		}
+		if relooped && !onInteractions && !interNoRetry {
 			// the model's reasoning ran into a loop before it said a word
 			// (#1359), which DeepSeek v4 flash on WorkBuddy did now and
 			// then in a long turn; asked again, it mostly doesn't. The
@@ -789,7 +860,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 				held()
 			}
 			if (empty || counts && uncounted(this) || voids && stop == "") && !said && answersNothing(stop) {
-				if empties < emptyRetries(w, r.Context()) && r.Context().Err() == nil && !p.PassesErrors() {
+				if !interNoRetry && empties < emptyRetries(w, r.Context()) && r.Context().Err() == nil && !p.PassesErrors() {
 					// asked again here first, for the agent to have the
 					// answer rather than the error: Gemini on a long
 					// conversation now and then ends with only its
@@ -818,7 +889,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 				// nowhere: its budget is spent, and a second ask at the
 				// same max_tokens would mostly spend it twice over before
 				// the error (#2972, its review)
-				if request.MaxTokens <= 0 && s.noteVoid(p, model, this.Output) && r.Context().Err() == nil {
+				if !interNoRetry && request.MaxTokens <= 0 && s.noteVoid(p, model, this.Output) && r.Context().Err() == nil {
 					// the request named no limit, and the API's own
 					// default cut it: asked again here, once, for the
 					// room the model has (voidRoom), the reasoning the
@@ -847,7 +918,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 		// an error the client already has ends the reply: nothing of it
 		// goes on after it (a group member's mid-reply error fails the
 		// try at once, for the group's next member, #733)
-		if errSent || p.PassesErrors() || !cont.again(failedStatus, failedCode, again, r.Context()) {
+		if interNoRetry || errSent || p.PassesErrors() || !cont.again(failedStatus, failedCode, again, r.Context()) {
 			if held != nil {
 				// what was held goes as the text it is, as it used to;
 				// a reply that goes on reads it again instead
@@ -908,6 +979,11 @@ func saidOver(proto provider.Protocol, data string) bool {
 	case provider.Responses:
 		switch eventType(data) {
 		case "response.completed", "response.incomplete", "response.failed":
+			return true
+		}
+	case provider.Interactions:
+		switch interactionsEventType(data) {
+		case "interaction.completed", "error":
 			return true
 		}
 	}

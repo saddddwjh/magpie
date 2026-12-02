@@ -38,7 +38,7 @@ const providerUsage = `usage:
   magpie provider <id>                    show one provider and its models
   magpie provider add <preset> <key>      add a preset vendor   e.g. magpie provider add deepseek sk-…
                                           again, it adds another (deepseek-2); k=v pairs too: id, name, header.X-Foo
-  magpie provider add <name> k=v…         add a custom vendor   k: url, anthropic, responses, gemini, decide, key, models, catalog, icon, header.X-Foo, balance, balance.path, balance.method, balance.token, models.url, media.url, media.api, list, search, user-agent,
+  magpie provider add <name> k=v…         add a custom vendor   k: url, anthropic, responses, gemini, interactions, decide, key, models, catalog, icon, header.X-Foo, balance, balance.path, balance.method, balance.token, models.url, media.url, media.api, list, search, user-agent,
                                           access.key, access.secret (a Volcengine access key, or a Tencent Cloud SecretId and SecretKey, for its plan's windows;
                                           on Amazon Bedrock an AWS access key, which signs requests in place of an API key),
                                           access.token (a temporary AWS access key's session token)
@@ -135,7 +135,7 @@ const providerUsage = `usage:
                                           bills its key groups apart (e.g. 0.5): the Usage page counts that key's calls
                                           at it; default has it bill at the provider's rate. factor multiplies a rate
                                           read from the relay (top-up rate) for that key, e.g. 1.5; default for none
-  magpie provider endpoint-rate <id> [chat|responses|anthropic|gemini [rate|default]]
+  magpie provider endpoint-rate <id> [chat|responses|anthropic|gemini|interactions [rate|default]]
                                           the price rate one API of a provider bills at against the official price,
                                           as a router bills each maker's models apart (e.g. gemini 0.5): the Usage
                                           page counts calls on that API at it; default has it bill at the provider's
@@ -1046,6 +1046,7 @@ func showProviderAsking(p provider.Provider, ask bool) error {
 	kv("responses", p.Responses)
 	kv("anthropic", p.Anthropic)
 	kv("gemini", p.Gemini)
+	kv("interactions", p.Interactions)
 	if p.Searches {
 		kv("search", "by itself"+muted.Render("  a client's web search goes to it as sent"))
 	}
@@ -1251,7 +1252,7 @@ func applyPairs(p *provider.Provider, pairs []string) error {
 			p.Vertex = &x
 			continue
 		}
-		if p.IsVertex() && slices.Contains([]string{"chat", "openai", "responses", "anthropic", "decide", "address"}, strings.ToLower(k)) {
+		if p.IsVertex() && slices.Contains([]string{"chat", "openai", "responses", "anthropic", "interactions", "decide", "address"}, strings.ToLower(k)) {
 			// asked only at the address its project and location make, so
 			// that its Google token goes nowhere else: one given here would
 			// be dropped without a word
@@ -1279,6 +1280,9 @@ func applyPairs(p *provider.Provider, pairs []string) error {
 			// a Gemini API's base (…/v1beta), Google's or one that
 			// answers as it does (#1346)
 			p.Gemini = v
+		case "interactions":
+			// a Google Interactions API base (…/v1beta, POST …/interactions)
+			p.Interactions = v
 		case "decide":
 			// a System One root (…/systemone is asked under it): the
 			// provider routes groups, its models any name (#647)

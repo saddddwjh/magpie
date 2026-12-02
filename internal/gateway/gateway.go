@@ -7502,6 +7502,10 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		passOnUA(req, ua)
 		markSearching(ctx, req)
 	}
+	var preSignHdr http.Header
+	if to == provider.Interactions && hopCaptureOf(ctx) != nil {
+		preSignHdr = req.Header.Clone()
+	}
 	if err := p.Sign(ctx, req, to, body); err != nil {
 		return nil, err
 	}
@@ -7615,6 +7619,23 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 	if whole {
 		// the stream it was asked as, built from the whole reply
 		res = streamedWhole(to, res)
+	}
+	if to == provider.Interactions && res != nil && res.StatusCode < 400 {
+		if hc := hopCaptureOf(ctx); hc != nil {
+			*hc = capturedHop{
+				p:        p,
+				base:     base,
+				path:     path,
+				body:     slices.Clone(body),
+				hdr:      preSignHdr,
+				in:       in.Clone(),
+				conv:     conv,
+				model:    p.ModelIn(ctx),
+				sentName: topGet(body, "model").String(),
+				whole:    whole,
+				set:      true,
+			}
+		}
 	}
 	return res, nil
 }
@@ -7969,6 +7990,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		// #4910)
 		toolSeen = clientToolUseIDs(body)
 		body = saltedCallIDsBack(body)
+		body = withoutInterBlocksAnthropic(body)
 		// a call no result answers, or a result answering no call, which
 		// Anthropic turns the whole request away for, and every later
 		// one of the conversation with it (tool_blocks_paired.go); a
@@ -9634,18 +9656,18 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			r := *req
 			r.googleRefused, req = refused, &r
 		}
-		if req.GeminiCompat {
+		if req.GeminiCompat || to == provider.Interactions {
 			// Gemini 3 turns away a thinking level the model hasn't
 			// (gemini-3.8-flash has no minimal): reasoning off goes at the
 			// least it has, and an effort at the nearest, of the levels
 			// not turned away before
 			levels := s.geminiLevels(p, model, to)
-			if req.ThinkOff {
+			if req.ThinkOff || req.Effort == "none" {
 				if l := fitEffort("minimal", levels); l != req.OffLevel {
 					r := *req
 					r.OffLevel, req = l, &r
 				}
-			} else if e := fitEffort(req.Effort, levels); (slices.Contains(gemini4Levels, req.Effort) || req.Effort == "max") && e != req.Effort {
+			} else if e := fitEffort(req.Effort, levels); (slices.Contains(gemini4Levels, req.Effort) || req.Effort == "max" || req.Effort == "ultra") && e != req.Effort {
 				r := *req
 				r.Effort, req = e, &r
 			}
@@ -9944,7 +9966,7 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 				continue
 			}
 		}
-		if req.GeminiCompat && res.StatusCode == http.StatusBadRequest {
+		if (req.GeminiCompat || to == provider.Interactions) && res.StatusCode == http.StatusBadRequest {
 			if l := geminiRefusedLevel(b); l != "" {
 				// a thinking level the model hasn't, turned away: Gemini's
 				// fields were taken (not refusesThinkingConfig), and the
@@ -10909,7 +10931,8 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	if whole {
 		asked.StreamOff = true
 	}
-	res, actual, err := s.forwardTranslated(r.Context(), asked, to, request, model, r.Header)
+	fctx, hopCap := withHopCapture(r.Context())
+	res, actual, err := s.forwardTranslated(fctx, asked, to, request, model, r.Header)
 	if err == nil && whole && badRequest(res.StatusCode) {
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		res.Body.Close()
@@ -10918,7 +10941,8 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 			// a backend that only streams: asked streamed, and so from
 			// then on (stream_refused.go)
 			s.markUnfit(p.ID, streamOnlyRefused(model), actual)
-			res, actual, err = s.forwardTranslated(r.Context(), p, to, request, model, r.Header)
+			fctx, hopCap = withHopCapture(r.Context())
+			res, actual, err = s.forwardTranslated(fctx, p, to, request, model, r.Header)
 		}
 	}
 	if err != nil {
@@ -10949,6 +10973,57 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 			u.ErrType = turnedAwayErrType
 		}
 		return writeVendorErrorFrom(w, from, actual, p, res, msg, b), msg
+	}
+	if actual == provider.Interactions {
+		var col collector
+		written := func(see func(Event)) (func(Event), func()) {
+			names := textCallNames(request.Tools)
+			if names == nil {
+				return see, func() {}
+			}
+			t := &textCallSee{names: names, see: see}
+			return t.event, t.release
+		}
+		see, held := written(zenSee(zen, func(ev Event) {
+			col.add(ev)
+		}))
+		run := s.runInteractionsHops(r.Context(), hopCap, p, model, res, from == provider.Chat, nil, func(data string) {
+			u.add(Usage{Upstream: upstreamOf([]byte(data)), Tier: upstreamTier([]byte(data))})
+		}, nil, see)
+		held()
+		if run.errEvent != nil {
+			if run.hasUsage {
+				u.add(run.usage)
+			}
+			said := run.errEvent.Text
+			return writeVendorError(w, from, cmp.Or(run.errEvent.Status, streamStatus(said)), nameOnce(p, said), run.errEvent.Said), said
+		}
+		if run.err != nil {
+			if run.hasUsage {
+				u.add(run.usage)
+			}
+			msg := nameOnce(p, run.err.Error())
+			if errors.Is(run.err, errEndedShort) {
+				msg = p.Name + ": " + errEndedShort.Error()
+			}
+			return writeError(w, from, 502, msg), msg
+		}
+		if emptyFails(actual) && !saidAnything(col.res.Parts) && answersNothing(col.res.Stop) {
+			u.add(col.res.Usage)
+			msg := emptyReplyFailed(p.Name, col.res.Usage)
+			return writeError(w, from, 502, msg), msg
+		}
+		if zen != nil {
+			zen.end(col.add)
+		}
+		res2 := col.finish()
+		u.add(res2.Usage)
+		u.add(Usage{Served: res2.Model})
+		out := renderUsage(from, res2, request, u)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		w.Write(out)
+		return 200, col.err
 	}
 	dec := carryReasoning(decoderFor(p, actual, request.Tools), from, actual, sealerIn(r.Context(), p))
 	rd, sse := eventStream(res)
@@ -11121,7 +11196,7 @@ func emptyReplyFailed(name string, u Usage) string {
 // with nothing after a tool's result is its answer, so no other
 // protocol's is.
 func emptyFails(proto provider.Protocol) bool {
-	return proto == provider.CodeAssist || proto == provider.Gemini
+	return proto == provider.CodeAssist || proto == provider.Gemini || proto == provider.Interactions
 }
 
 // repliesCounted tells whether every whole reply in proto counts its tokens:
@@ -11218,6 +11293,8 @@ func pathOf(proto provider.Protocol) string {
 		// Factory's generateContent; a Gemini API's and Vertex AI's paths
 		// name the model (upstreamPath)
 		return "/generate"
+	case provider.Interactions:
+		return provider.InteractionsPath
 	}
 	return "/v1/messages"
 }
@@ -11344,6 +11421,7 @@ func buildFor(p provider.Provider, proto provider.Protocol, r *Request, model st
 		c.signer = p.ID
 		r = &c
 	}
+	r = ownInteractionsSteps(r, proto, p.ID, model)
 	return build(proto, r, model, buildHost(p), p.RejectsTemperature(model))
 }
 
@@ -11355,6 +11433,8 @@ func build(proto provider.Protocol, r *Request, model, host string, rejectTemp b
 		return buildResponses(r, model, host, rejectTemp), nil
 	case provider.Gemini:
 		return buildGemini(r, model)
+	case provider.Interactions:
+		return buildInteractions(r, model)
 	}
 	replay := anthropicReplaysThinking(host, model)
 	out := anthropicBody(r, model, host, replay)
@@ -11420,6 +11500,9 @@ func decoder(proto provider.Protocol) func(data string, emit func(Event)) error 
 		// Code Assist's {response} wrapper, which the decoder also reads.
 		d := &codeAssistDecoder{}
 		return d.decode
+	case provider.Interactions:
+		dec, _ := newInteractionsDecoder("", "", nil)
+		return dec
 	}
 	d := &anthropicDecoder{server: map[int]bool{}, whole: map[int]bool{}}
 	return d.decode

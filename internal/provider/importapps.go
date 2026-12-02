@@ -177,7 +177,7 @@ func ImportFromApps(picks []AppPick) (added []string, err error) {
 			}
 			// a key joins a provider only at its own address: one taken
 			// to another host would be sent there
-			if h.Account != nil || !sameProvider(Provider{Key: p.Key, Chat: h.Chat, Responses: h.Responses, Anthropic: h.Anthropic, Gemini: h.Gemini, Headers: h.Headers}, p) {
+			if h.Account != nil || !sameProvider(Provider{Key: p.Key, Chat: h.Chat, Responses: h.Responses, Anthropic: h.Anthropic, Gemini: h.Gemini, Interactions: h.Interactions, Headers: h.Headers}, p) {
 				return added, errorf("%s: %s isn't at %s; add it as a provider of its own", p.Name, h.Name, hostOf(firstURL(p)))
 			}
 			if err := AddKey(it.KeyOf, p.Name, p.Key, ""); err != nil {
@@ -307,7 +307,7 @@ func settle(items []AppImport, have []Provider, used map[string]bool) []AppImpor
 				it.Status, it.Existing = "taken", h.Name
 			}
 			if it.KeyOf == "" && h.Key != "" && sameProvider(Provider{
-				Key: p.Key, Chat: h.Chat, Responses: h.Responses, Anthropic: h.Anthropic, Gemini: h.Gemini, Headers: h.Headers,
+				Key: p.Key, Chat: h.Chat, Responses: h.Responses, Anthropic: h.Anthropic, Gemini: h.Gemini, Interactions: h.Interactions, Headers: h.Headers,
 			}, *p) {
 				it.KeyOf = h.ID
 			}
@@ -349,12 +349,12 @@ func sameProvider(a, b Provider) bool {
 		return false
 	}
 	hosts := map[string]bool{}
-	for _, u := range []string{a.Chat, a.Responses, a.Anthropic, a.Gemini, a.Decide} {
+	for _, u := range []string{a.Chat, a.Responses, a.Anthropic, a.Gemini, a.Interactions, a.Decide} {
 		if h := hostOf(u); h != "" {
 			hosts[h] = true
 		}
 	}
-	for _, u := range []string{b.Chat, b.Responses, b.Anthropic, b.Gemini} {
+	for _, u := range []string{b.Chat, b.Responses, b.Anthropic, b.Gemini, b.Interactions} {
 		if hosts[hostOf(u)] {
 			return true
 		}
@@ -697,7 +697,7 @@ func merge(have []AppImport, it AppImport) []AppImport {
 		if have[i].Skip != "" || h.Key != it.Provider.Key || h.Key == "" || !sameProvider(*h, it.Provider) && hostOf(firstURL(*h)) != hostOf(firstURL(it.Provider)) {
 			continue
 		}
-		for _, f := range []struct{ dst, src *string }{{&h.Chat, &it.Provider.Chat}, {&h.Responses, &it.Provider.Responses}, {&h.Anthropic, &it.Provider.Anthropic}, {&h.Gemini, &it.Provider.Gemini}} {
+		for _, f := range []struct{ dst, src *string }{{&h.Chat, &it.Provider.Chat}, {&h.Responses, &it.Provider.Responses}, {&h.Anthropic, &it.Provider.Anthropic}, {&h.Gemini, &it.Provider.Gemini}, {&h.Interactions, &it.Provider.Interactions}} {
 			if *f.dst == "" {
 				*f.dst = *f.src
 			}
@@ -710,7 +710,7 @@ func merge(have []AppImport, it AppImport) []AppImport {
 }
 
 func firstURL(p Provider) string {
-	for _, u := range []string{p.Chat, p.Responses, p.Anthropic, p.Gemini} {
+	for _, u := range []string{p.Chat, p.Responses, p.Anthropic, p.Gemini, p.Interactions} {
 		if u != "" {
 			return u
 		}

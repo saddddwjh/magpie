@@ -988,6 +988,35 @@ func (p Provider) fetchOne(ctx context.Context) (fetched, error) {
 			}
 			continue
 		}
+		if proto == Interactions {
+			if p.Interactions == "" || p.AIStudioInteractionsPair() || p.IsOpenCode() {
+				continue
+			}
+			if p.Gemini != "" && strings.EqualFold(p.Base(Gemini), protoBase) {
+				continue
+			}
+			if !strings.EqualFold(HostOf(protoBase), "generativelanguage.googleapis.com") {
+				continue
+			}
+			asked[protoBase] = true
+			ms, _, err := catalog.FetchGemini(ctx, protoBase, p.Key, p.listHeadersAt(protoBase))
+			if err != nil {
+				if !slices.Contains(errs, err.Error()) {
+					errs = append(errs, err.Error())
+				}
+				dead = append(dead, protoBase)
+				continue
+			}
+			if base == "" {
+				base = protoBase
+			}
+			sides = append(sides, side{protoBase, ms})
+			answered[protoBase] = true
+			for _, m := range ms {
+				add(m)
+			}
+			continue
+		}
 		lctx := ctx
 		if proto == Anthropic {
 			lctx = p.listAuth(ctx) // a vendor that takes one key header alone
@@ -2788,7 +2817,7 @@ func (p Provider) EndpointCatalog() string {
 	var found []string
 	// the Anthropic base is kept as its root (normalize), where models.dev
 	// writes an Anthropic API's with its /v1
-	urls := []string{p.Chat, p.Responses, p.Anthropic, p.Gemini}
+	urls := []string{p.Chat, p.Responses, p.Anthropic, p.Gemini, p.Interactions}
 	if p.Anthropic != "" {
 		urls = append(urls, p.Anthropic+"/v1")
 	}

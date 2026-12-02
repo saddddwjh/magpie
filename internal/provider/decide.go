@@ -116,7 +116,7 @@ func (p Provider) googleDecisions() string {
 	if p.Account != nil || p.IsRemoteMagpie() || p.IsVertex() {
 		return ""
 	}
-	if googleDecides(p.Chat) || googleDecides(p.Gemini) {
+	if googleDecides(p.Chat) || googleDecides(p.Gemini) || googleDecides(p.Interactions) {
 		return AIStudioGemini
 	}
 	return ""
@@ -237,7 +237,7 @@ func (p Provider) Decides() bool { return p.Decide != "" }
 
 // DecideOnly reports whether the provider has no conversation endpoint.
 func (p Provider) DecideOnly() bool {
-	return p.Decides() && p.Chat == "" && p.Responses == "" && p.Anthropic == "" && p.Gemini == ""
+	return p.Decides() && p.Chat == "" && p.Responses == "" && p.Anthropic == "" && p.Gemini == "" && p.Interactions == ""
 }
 
 // DecidesModel distinguishes Jev from the conversation models a gateway

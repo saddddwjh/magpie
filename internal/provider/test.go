@@ -351,7 +351,7 @@ func (p Provider) ModelTest() string {
 		return ""
 	}
 	for _, pr := range p.Speaks() {
-		if pr == Chat || pr == Responses || pr == Anthropic || pr == Gemini && p.Gemini != "" {
+		if pr == Chat || pr == Responses || pr == Anthropic || pr == Gemini && p.Gemini != "" || pr == Interactions && p.Interactions != "" {
 			return ""
 		}
 	}
@@ -409,6 +409,8 @@ func tinyBody(q Provider, proto Protocol, model string) (url, body string) {
 			return q.Base(Gemini) + "/generate", fmt.Sprintf(`{"model":%q,"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, model)
 		}
 		return q.Base(Gemini) + GeminiPath(model, false), `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":16}}`
+	case Interactions:
+		return q.Base(Interactions) + InteractionsPath, fmt.Sprintf(`{"model":%q,"input":"hi","store":false,"generation_config":{"max_output_tokens":16}}`, model)
 	}
 	return "", ""
 }
@@ -615,7 +617,7 @@ func (p Provider) testOne(ctx context.Context, model string) Result {
 	}
 	var protos []Protocol
 	for _, pr := range p.Speaks() {
-		if pr == Chat || pr == Responses || pr == Anthropic || pr == Gemini {
+		if pr == Chat || pr == Responses || pr == Anthropic || pr == Gemini || pr == Interactions {
 			protos = append(protos, pr)
 		}
 	}
@@ -976,7 +978,7 @@ func AuthHeaders(p Provider, proto Protocol) map[string]string {
 		}
 		return map[string]string{"api-key": p.Key}
 	}
-	if proto == Gemini && !p.FactoryGemini() {
+	if (proto == Gemini || proto == Interactions) && !p.FactoryGemini() {
 		// Google's Gemini API takes an API key here, and turns one away as
 		// a Bearer token ("Expected OAuth 2 access token"); relays that
 		// answer as it does read it here too

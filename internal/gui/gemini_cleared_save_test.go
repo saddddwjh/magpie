@@ -40,3 +40,32 @@ func TestSaveKeepsGeminiCleared(t *testing.T) {
 		t.Fatalf("after clearing it in the editor: gemini %q key %q", got.Gemini, got.Key)
 	}
 }
+
+func TestSaveKeepsInteractionsCleared(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	if err := provider.Save(provider.Provider{ID: "google", Name: "Google Gemini", Preset: "google", Chat: provider.AIStudioChat, Key: "AIza-k"}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := provider.Find("google"); p == nil || p.Interactions != provider.AIStudioGemini || !p.InteractionsFilled {
+		t.Fatalf("interactions not filled in: %+v", p)
+	}
+	mux := http.NewServeMux()
+	providerRoutes(mux, nil)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/provider/save", strings.NewReader(
+		`{"id":"google","name":"Google Gemini","preset":"google","chat":"`+provider.AIStudioChat+`","gemini":"`+provider.AIStudioGemini+`","interactions":""}`)))
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	got, err := provider.Find("google")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Interactions != "" || !got.InteractionsFilled || got.Key != "AIza-k" {
+		t.Fatalf("after clearing interactions in the editor: interactions=%q filled=%v key=%q", got.Interactions, got.InteractionsFilled, got.Key)
+	}
+}

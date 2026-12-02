@@ -51,6 +51,9 @@ func (p Provider) modelOf(ctx context.Context) string {
 	return ""
 }
 
+// ModelIn is the logical model ctx says p's requests ask, "" for none.
+func (p Provider) ModelIn(ctx context.Context) string { return p.modelOf(ctx) }
+
 // ModelHeaders are the headers the user gave provider pid's model.
 func ModelHeaders(pid, model string) map[string]string {
 	return settings.Shared().ModelHeaders[pid+"/"+model]

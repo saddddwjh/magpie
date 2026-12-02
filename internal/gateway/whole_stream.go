@@ -38,6 +38,8 @@ func wholeEvents(proto provider.Protocol, b []byte) []wholeEvent {
 		return responsesWholeEvents(b)
 	case provider.Anthropic:
 		return anthropicWholeEvents(b)
+	case provider.Interactions:
+		return interactionsWholeEvents(b)
 	}
 	return nil
 }

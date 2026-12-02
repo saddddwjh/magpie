@@ -158,7 +158,7 @@ document.addEventListener("input", (e) => {
 // told apart by the API it is asked on. A line for each API the provider
 // has, when it has two or more; one left empty bills at the provider's
 // Price rate, its placeholder. A key's own rate stands over it.
-const EP_NAMES = { chat: "openai", responses: "responses", anthropic: "anthropic", gemini: "gemini" };
+const EP_NAMES = { chat: "openai", responses: "responses", anthropic: "anthropic", gemini: "gemini", interactions: "interactions" };
 const epHint = (ed) => (ed?.querySelector("input.price-rate")?.value ?? String(draft.priceRate ?? "")).trim() || "1";
 window.endpointRateField = function (p) {
   const rates = draft.endpointPriceRates ||= { ...p.endpointPriceRates };

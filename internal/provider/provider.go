@@ -39,10 +39,11 @@ import (
 type Protocol string
 
 const (
-	Chat      Protocol = "chat"      // OpenAI Chat Completions
-	Responses Protocol = "responses" // OpenAI Responses
-	Anthropic Protocol = "anthropic" // Anthropic Messages
-	Gemini    Protocol = "gemini"    // Google Gemini's generateContent: served to clients; spoken upstream at a custom provider's Gemini URL, Vertex AI and Factory's generate route
+	Chat         Protocol = "chat"         // OpenAI Chat Completions
+	Responses    Protocol = "responses"    // OpenAI Responses
+	Anthropic    Protocol = "anthropic"    // Anthropic Messages
+	Gemini       Protocol = "gemini"       // Google Gemini's generateContent: served to clients; spoken upstream at a custom provider's Gemini URL, Vertex AI and Factory's generate route
+	Interactions Protocol = "interactions" // Google Gemini Interactions API (/interactions): outbound-only upstream protocol
 )
 
 // Protocols in the order magpie prefers them when it has to translate.
@@ -111,6 +112,13 @@ type Provider struct {
 	// at AI Studio's OpenAI-compatible URL (aiStudioNative): a Gemini URL
 	// the user cleared after that stays empty.
 	GeminiFilled bool `json:"geminiFilled,omitempty"`
+	// Interactions is the base of Google's Gemini Interactions API
+	// (…/v1beta): /interactions is asked under it, with the key in
+	// x-goog-api-key.
+	Interactions string `json:"interactions,omitempty"`
+	// InteractionsFilled records that magpie filled Interactions in once for
+	// AI Studio (aiStudioNative): a cleared Interactions URL stays empty.
+	InteractionsFilled bool `json:"interactionsFilled,omitempty"`
 	// Decide is the base of a decision API (TypeSafe's System One, which
 	// Jev answers), for routing groups' choices of model and effort. The
 	// provider may also serve conversations on the other endpoints.
@@ -1807,7 +1815,7 @@ func add(p Provider, once bool) (string, error) {
 // servesAll says h is asked at every address p is added with, each for the
 // same API: p brings no API, and no address of one, that h lacks.
 func servesAll(h, p Provider) bool {
-	for _, u := range [][2]string{{h.Chat, p.Chat}, {h.Responses, p.Responses}, {h.Anthropic, p.Anthropic}, {h.Gemini, p.Gemini}} {
+	for _, u := range [][2]string{{h.Chat, p.Chat}, {h.Responses, p.Responses}, {h.Anthropic, p.Anthropic}, {h.Gemini, p.Gemini}, {h.Interactions, p.Interactions}} {
 		if u[1] != "" && u[0] != u[1] {
 			return false
 		}
@@ -1897,7 +1905,7 @@ func AddCopy(p Provider, from string) (string, error) {
 // hostID is an id for a provider from the host it is on: api.relay.com is
 // relay, and one on an IP address, or with no address, is custom.
 func hostID(p Provider) string {
-	for _, u := range []string{p.Chat, p.Responses, p.Anthropic, p.Gemini} {
+	for _, u := range []string{p.Chat, p.Responses, p.Anthropic, p.Gemini, p.Interactions} {
 		h := hostOf(u)
 		if host, _, err := net.SplitHostPort(h); err == nil {
 			h = host
@@ -2249,7 +2257,7 @@ func normalize(p Provider) Provider {
 		// BaseURL, with a key), with a Google token that no other address
 		// is to be sent: the URLs of a provider put in providers.json by
 		// hand are dropped. It has one key, or none.
-		p.Chat, p.Responses, p.Anthropic, p.Gemini, p.Decide, p.MediaURL = "", "", "", "", "", ""
+		p.Chat, p.Responses, p.Anthropic, p.Gemini, p.Interactions, p.Decide, p.MediaURL = "", "", "", "", "", "", ""
 		p.Key = strings.TrimSpace(p.Key)
 		p.KeyName, p.Keys, p.KeyProtocol, p.KeyWeight, p.KeyPlan = "", nil, "", 0, ""
 		if p.Key == "" && p.Vertex != nil && p.Vertex.BaseURL != "" {
@@ -2260,7 +2268,7 @@ func normalize(p Provider) Provider {
 		}
 	}
 	p.remoteMagpieEndpoints()
-	for _, u := range []*string{&p.Chat, &p.Responses, &p.Anthropic, &p.Gemini, &p.Decide, &p.MediaURL, &p.Website, &p.KeysURL} {
+	for _, u := range []*string{&p.Chat, &p.Responses, &p.Anthropic, &p.Gemini, &p.Interactions, &p.Decide, &p.MediaURL, &p.Website, &p.KeysURL} {
 		// a scheme already there stays (WithScheme), whatever its case; one
 		// saved twice by an older editor is one again
 		*u = strings.TrimRight(WithScheme(*u, "https"), "/")
@@ -2273,6 +2281,7 @@ func normalize(p Provider) Provider {
 	p.Chat, p.Responses = openAIBase(p.Chat), openAIBase(p.Responses)
 	p.Anthropic = anthropicBase(p.Anthropic)
 	p.Gemini = GeminiBase(p.Gemini)
+	p.Interactions = InteractionsBase(p.Interactions)
 	p.MediaAPI = MediaAPIOf(p.MediaAPI)
 	p.aiStudioNative()
 	// a pick whose URL is gone (cleared from the CLI) is no pick
@@ -2523,6 +2532,8 @@ func (p Provider) baseOf(api string) string {
 		return p.Anthropic
 	case "gemini":
 		return p.Gemini
+	case "interactions":
+		return p.Interactions
 	case "decide":
 		return p.Decide
 	}
@@ -2582,6 +2593,11 @@ func (p Provider) Base(proto Protocol) string {
 			return p.vertexBase()
 		}
 		return GeminiAsked(p.Gemini)
+	case Interactions:
+		if p.Account != nil || p.IsVertex() {
+			return ""
+		}
+		return InteractionsAsked(p.Interactions)
 	}
 	return ""
 }
@@ -2622,10 +2638,17 @@ func (p Provider) speaking(yield func(Protocol) bool) {
 	// one).
 	if p.IsVertex() {
 		if p.vertexBase() != "" {
-			yield(Gemini)
+			if !yield(Gemini) {
+				return
+			}
 		}
 	} else if p.FactoryGemini() || p.Gemini != "" {
-		yield(Gemini)
+		if !yield(Gemini) {
+			return
+		}
+	}
+	if p.Account == nil && !p.IsVertex() && p.Interactions != "" {
+		yield(Interactions)
 	}
 }
 
@@ -2792,6 +2815,12 @@ func (p Provider) baseHost(pr Protocol) (string, bool) {
 		// a URL with its scheme and a host: what GeminiAsked trims or adds
 		// is after the host; anything else is left to Base
 		u := strings.TrimSpace(p.Gemini)
+		if i := strings.Index(u, "://"); i > 0 && len(u) > i+3 && u[i+3] != '/' {
+			return HostOf(u), true
+		}
+	}
+	if pr == Interactions && !p.IsVertex() && p.Account == nil {
+		u := strings.TrimSpace(p.Interactions)
 		if i := strings.Index(u, "://"); i > 0 && len(u) > i+3 && u[i+3] != '/' {
 			return HostOf(u), true
 		}

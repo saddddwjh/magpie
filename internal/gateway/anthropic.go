@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
+	"github.com/yetone/magpie/internal/claudeseal"
 	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/provider"
 )
@@ -268,7 +269,13 @@ func readAdvised(body []byte, clientMarks, facts, advised bool) (*Request, error
 						_ = decodeJSON(m.Content, &raws)
 					}
 					if i < len(raws) {
-						msg.Parts = append(msg.Parts, Part{Kind: Thinking, Sealed: raws[i], SealedBy: sealAnthropic, block: true})
+						if step, ours := claudeseal.OpenInter(gjson.GetBytes(raws[i], "data").String()); ours {
+							if step != nil {
+								msg.Parts = append(msg.Parts, Part{Kind: Thinking, Sealed: step, SealedBy: sealInteractions, block: true})
+							}
+						} else {
+							msg.Parts = append(msg.Parts, Part{Kind: Thinking, Sealed: raws[i], SealedBy: sealAnthropic, block: true})
+						}
 					}
 				}
 				if clientMarks && !(mi == len(a.Messages)-1 && i == len(blocks)-1) {
@@ -1930,6 +1937,9 @@ func (e *anthropicEncoder) event(ev Event) {
 		}
 		e.delta(d)
 	case KSig:
+		if ev.Name == sealInteractions {
+			break
+		}
 		// a block signed with no text goes as it came, signed (#1445)
 		if e.open == Thinking || e.fresh {
 			e.thinking()
@@ -1941,6 +1951,13 @@ func (e *anthropicEncoder) event(ev Event) {
 			e.close()
 			e.fresh = false
 			e.w.event("content_block_start", map[string]any{"type": "content_block_start", "index": e.index, "content_block": json.RawMessage(ev.Text)})
+			e.w.event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
+			e.index++
+		} else if ev.Name == sealInteractions && ev.Text != "" {
+			e.close()
+			e.fresh = false
+			blk := map[string]any{"type": "redacted_thinking", "data": claudeseal.SealInter([]byte(ev.Text))}
+			e.w.event("content_block_start", map[string]any{"type": "content_block_start", "index": e.index, "content_block": blk})
 			e.w.event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
 			e.index++
 		}
@@ -2056,6 +2073,11 @@ func renderAnthropic(res Result, model string) []byte {
 			switch {
 			case p.sealedBy(sealAnthropic):
 				content = append(content, p.Sealed)
+			case p.sealedBy(sealInteractions):
+				if p.Text != "" {
+					content = append(content, map[string]any{"type": "thinking", "thinking": p.Text, "signature": ""})
+				}
+				content = append(content, map[string]any{"type": "redacted_thinking", "data": claudeseal.SealInter(p.Sealed)})
 			case p.Text == "" && p.Signature == "":
 				// another API's sealed reasoning, nothing to Messages
 			default:

@@ -22,24 +22,25 @@ const (
 
 // PresetDef describes one preset.
 type PresetDef struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Icon      string   `json:"icon"`
-	Kind      Kind     `json:"kind"`
-	Chat      string   `json:"chat,omitempty"`
-	Responses string   `json:"responses,omitempty"`
-	Anthropic string   `json:"anthropic,omitempty"`
-	Decide    string   `json:"decide,omitempty"` // a decision API: the provider only routes (see decide.go)
-	Catalog   string   `json:"catalog,omitempty"`
-	Website   string   `json:"website,omitempty"`
-	SiteHost  string   `json:"siteHost,omitempty"` // a partner's: the host its usemagpie.ai/go Website sends the browser to, which the editor's link reads
-	KeysURL   string   `json:"keysUrl,omitempty"`
-	NoKey     bool     `json:"noKey,omitempty"`     // local servers: a key is optional
-	KeyHint   string   `json:"keyHint,omitempty"`   // the key field's placeholder, when it says more than NoKey's
-	Sponsored bool     `json:"sponsored,omitempty"` // shown first, with a tag
-	Note      string   `json:"note,omitempty"`      // one line under the name
-	Short     string   `json:"short,omitempty"`     // the add sheet's name for it, when Name is long
-	Regions   []Region `json:"regions,omitempty"`   // base-URL choices (a relay's regional endpoints, a vendor's plans)
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Icon         string   `json:"icon"`
+	Kind         Kind     `json:"kind"`
+	Chat         string   `json:"chat,omitempty"`
+	Responses    string   `json:"responses,omitempty"`
+	Anthropic    string   `json:"anthropic,omitempty"`
+	Interactions string   `json:"interactions,omitempty"`
+	Decide       string   `json:"decide,omitempty"` // a decision API: the provider only routes (see decide.go)
+	Catalog      string   `json:"catalog,omitempty"`
+	Website      string   `json:"website,omitempty"`
+	SiteHost     string   `json:"siteHost,omitempty"` // a partner's: the host its usemagpie.ai/go Website sends the browser to, which the editor's link reads
+	KeysURL      string   `json:"keysUrl,omitempty"`
+	NoKey        bool     `json:"noKey,omitempty"`     // local servers: a key is optional
+	KeyHint      string   `json:"keyHint,omitempty"`   // the key field's placeholder, when it says more than NoKey's
+	Sponsored    bool     `json:"sponsored,omitempty"` // shown first, with a tag
+	Note         string   `json:"note,omitempty"`      // one line under the name
+	Short        string   `json:"short,omitempty"`     // the add sheet's name for it, when Name is long
+	Regions      []Region `json:"regions,omitempty"`   // base-URL choices (a relay's regional endpoints, a vendor's plans)
 	// RegionLabel names what the Regions choose between, "Region" if unset.
 	RegionLabel string `json:"regionLabel,omitempty"`
 	// SplitAccounts is set on a partner whose regions are China's and
@@ -226,9 +227,10 @@ var presets = []PresetDef{
 		Chat: "https://api.openai.com/v1", Responses: "https://api.openai.com/v1",
 		Website: "https://platform.openai.com", KeysURL: "https://platform.openai.com/api-keys"},
 	{ID: "google", Name: "Google Gemini", Icon: "gemini-color", Kind: KindVendor, Catalog: "google",
-		Chat:    "https://generativelanguage.googleapis.com/v1beta/openai",
-		Note:    "Gemini Developer API",
-		Website: "https://aistudio.google.com", KeysURL: "https://aistudio.google.com/apikey"},
+		Chat:         "https://generativelanguage.googleapis.com/v1beta/openai",
+		Interactions: AIStudioGemini,
+		Note:         "Gemini Developer API",
+		Website:      "https://aistudio.google.com", KeysURL: "https://aistudio.google.com/apikey"},
 	// Google's Gemini models in the user's own Google Cloud project
 	// (vertex.go): generateContent, signed with their Google credentials
 	// rather than a key; and its partner models (publisher/model ids,
@@ -1079,7 +1081,7 @@ func FromPreset(id string) (Provider, error) {
 	}
 	p := Provider{
 		ID: pr.ID, Name: pr.Name, Icon: pr.Icon, Preset: pr.ID,
-		Chat: pr.Chat, Responses: pr.Responses, Anthropic: pr.Anthropic, Decide: pr.Decide,
+		Chat: pr.Chat, Responses: pr.Responses, Anthropic: pr.Anthropic, Interactions: pr.Interactions, Decide: pr.Decide,
 		Catalog: pr.Catalog, Website: pr.Website, KeysURL: pr.KeysURL,
 	}
 	if a, ok := presetAliases[id]; ok && a.region != "" {

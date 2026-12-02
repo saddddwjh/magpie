@@ -927,7 +927,7 @@ func (c *collector) add(ev Event) {
 	case KSealed:
 		// a Responses item's summary came before it as reasoning of its
 		// own: the item is that reasoning, sealed
-		if p := c.open(); p != nil && ev.Name == sealResponses && p.Signature == "" {
+		if p := c.open(); p != nil && (ev.Name == sealResponses || ev.Name == sealInteractions) && p.Signature == "" {
 			p.Sealed, p.SealedBy = json.RawMessage(ev.Text), ev.Name
 		} else {
 			c.closeTool()

@@ -54,14 +54,14 @@ window.curlOf = function curlOf(text) {
     else if (/^(-d|--data(-raw|-binary|-ascii)?|--json)$/.test(opt) && !val.startsWith("@")) body = val;
   }
   const out = { url, api: "", base: "", urlHole: "", key: "", placeholder: "", model: "" };
-  const at = /^(https?:\/\/[^?#]*?)\/*(\/chat\/completions|\/messages|\/responses)\/*(?:[?#].*)?$/i.exec(url);
+  const at = /^(https?:\/\/[^?#]*?)\/*(\/chat\/completions|\/messages|\/responses|\/interactions)\/*(?:[?#].*)?$/i.exec(url);
   if (at) {
-    out.api = { "/chat/completions": "openai", "/messages": "anthropic", "/responses": "responses" }[at[2].toLowerCase()];
+    out.api = { "/chat/completions": "openai", "/messages": "anthropic", "/responses": "responses", "/interactions": "interactions" }[at[2].toLowerCase()];
     out.base = respellURL(at[1], out.api);
     out.urlHole = (/\{[^}]*\}|<[^>]*>|\$\{?\w+\}?|%\w+%/.exec(out.base) || [""])[0];
   }
   for (const h of headers) {
-    const m = /^\s*(authorization|x-api-key|api-key)\s*:\s*(.*?)\s*$/i.exec(h);
+    const m = /^\s*(authorization|x-api-key|x-goog-api-key|api-key)\s*:\s*(.*?)\s*$/i.exec(h);
     if (!m) continue;
     const v = m[1].toLowerCase() === "authorization" ? m[2].replace(/^bearer\s+/i, "") : m[2];
     if (!v) continue;
@@ -139,7 +139,7 @@ window.envOf = function envOf(text) {
       const api = apiOf(m[1] || "", u);
       if (!u || out.bases.some(([a]) => a === api)) continue;
       // …/v1/chat/completions given whole is cut back to the base
-      const cut = u.replace(/\/+$/, "").replace(/\/(?:chat\/completions|messages|responses)$/i, "");
+      const cut = u.replace(/\/+$/, "").replace(/\/(?:chat\/completions|messages|responses|interactions)$/i, "");
       out.bases.push([api, respellURL(cut, api)]);
     } else if ((m = keyOf.exec(k)) && !/^(GITHUB|GH|NPM|AWS|HF|HUGGINGFACE|SLACK|DISCORD)$/i.test(m[1] || "")) {
       seen++;

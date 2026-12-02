@@ -527,14 +527,14 @@ func keyFit(q provider.Provider, model string, from provider.Protocol) int {
 		}
 		return 2
 	case provider.Chat:
-		if q.KeyProtocol != provider.Anthropic && q.KeyProtocol != provider.Gemini {
+		if q.KeyProtocol != provider.Anthropic && q.KeyProtocol != provider.Gemini && q.KeyProtocol != provider.Interactions {
 			return 0
 		}
 		return 2
 	case provider.Gemini:
 		// a key made for the Gemini API before any other (corddis_114
 		// on Discord); the others keep their order behind it
-		if q.KeyProtocol == provider.Gemini {
+		if q.KeyProtocol == provider.Gemini || q.KeyProtocol == provider.Interactions {
 			return 0
 		}
 		if q.Base(from) != "" {

@@ -8,6 +8,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/yetone/magpie/internal/claudeseal"
 )
 
 // ---- Google Gemini API (client side) ----------------------------------------
@@ -403,7 +405,15 @@ func parseGemini(body []byte) (*Request, error) {
 					msg.Parts = append(msg.Parts, Part{Kind: Text, Text: t})
 				}
 			case p.Thought:
-				msg.Parts = append(msg.Parts, Part{Kind: Thinking, Text: p.Text, Signature: p.Signature})
+				if step, ours := claudeseal.OpenInter(p.Signature); ours {
+					if step != nil {
+						msg.Parts = append(msg.Parts, Part{Kind: Thinking, Text: p.Text, Sealed: step, SealedBy: sealInteractions})
+					} else if p.Text != "" {
+						msg.Parts = append(msg.Parts, Part{Kind: Thinking, Text: p.Text})
+					}
+				} else {
+					msg.Parts = append(msg.Parts, Part{Kind: Thinking, Text: p.Text, Signature: p.Signature})
+				}
 			case p.Text != "" || p.Signature != "":
 				msg.Parts = append(msg.Parts, Part{Kind: Text, Text: p.Text, Signature: p.Signature})
 			}
@@ -734,7 +744,9 @@ func geminiParts(parts []Part) []map[string]any {
 				out = append(out, part)
 			}
 		case Thinking:
-			if p.Text != "" {
+			if p.sealedBy(sealInteractions) && len(p.Sealed) > 0 {
+				out = append(out, map[string]any{"text": p.Text, "thought": true, "thoughtSignature": claudeseal.SealInter(p.Sealed)})
+			} else if p.Text != "" {
 				out = append(out, map[string]any{"text": p.Text, "thought": true})
 			}
 		case Image:
@@ -834,6 +846,11 @@ func (e *geminiEncoder) event(ev Event) {
 		// Gemini's signature on its text, as Gemini streams it (#1445)
 		e.flushTool()
 		e.chunk([]map[string]any{{"text": "", "thoughtSignature": ev.Text}}, "", nil)
+	case KSealed:
+		if ev.Name == sealInteractions && ev.Text != "" {
+			e.flushTool()
+			e.chunk([]map[string]any{{"text": "", "thought": true, "thoughtSignature": claudeseal.SealInter([]byte(ev.Text))}}, "", nil)
+		}
 	case KImage:
 		e.flushTool()
 		e.chunk(geminiParts([]Part{{Kind: Image, MediaType: ev.Name, Data: ev.Text}}), "", nil)

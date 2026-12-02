@@ -45,3 +45,33 @@ func Open(encrypted string) (block json.RawMessage, ours bool) {
 
 // Is reports whether encrypted is one magpie sealed.
 func Is(encrypted string) bool { return strings.HasPrefix(encrypted, Mark) }
+
+// InterMark begins an opaque carrier wrapping a Google Interactions API step
+// (such as a signed thought step).
+const InterMark = "magpie-inter1:"
+
+// SealInter wraps a raw Interactions step JSON object under InterMark.
+func SealInter(step []byte) string {
+	return InterMark + base64.StdEncoding.EncodeToString(step)
+}
+
+// OpenInter unpacks an InterMark carrier. ours is false when encrypted does
+// not start with InterMark; step is nil when ours is true but the payload is
+// malformed.
+func OpenInter(encrypted string) (step json.RawMessage, ours bool) {
+	b64, ok := strings.CutPrefix(encrypted, InterMark)
+	if !ok {
+		return nil, false
+	}
+	b, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || !json.Valid(b) {
+		return nil, true
+	}
+	return b, true
+}
+
+// IsInter reports whether encrypted starts with InterMark.
+func IsInter(encrypted string) bool { return strings.HasPrefix(encrypted, InterMark) }
+
+// IsAny reports whether encrypted starts with either Mark or InterMark.
+func IsAny(encrypted string) bool { return Is(encrypted) || IsInter(encrypted) }

@@ -19,7 +19,7 @@ import (
 
 // rateEndpoints are the APIs a call's price rate can be set apart for,
 // in the order the editor and the CLI list them.
-var rateEndpoints = []Protocol{Chat, Responses, Anthropic, Gemini}
+var rateEndpoints = []Protocol{Chat, Responses, Anthropic, Gemini, Interactions}
 
 // RateEndpoints are the APIs p has of those an API's own price rate is
 // set for: one line each in its editor, when it has two or more.
@@ -56,6 +56,8 @@ func EndpointCalled(path string) Protocol {
 		return Anthropic
 	case strings.HasSuffix(path, ":generatecontent"), strings.HasSuffix(path, ":streamgeneratecontent"):
 		return Gemini
+	case strings.HasSuffix(path, "/interactions"):
+		return Interactions
 	}
 	return ""
 }
@@ -127,8 +129,10 @@ func ParseEndpoint(s string) (Protocol, error) {
 		return Anthropic, nil
 	case "gemini", "google":
 		return Gemini, nil
+	case "interactions", "gemini-interactions":
+		return Interactions, nil
 	}
-	return "", fmt.Errorf("an API is chat, responses, anthropic or gemini, not %q", s)
+	return "", fmt.Errorf("an API is chat, responses, anthropic, gemini or interactions, not %q", s)
 }
 
 // apiWords says a key's rate's message of an API's

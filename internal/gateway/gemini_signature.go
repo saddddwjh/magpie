@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+	"github.com/yetone/magpie/internal/claudeseal"
 	"github.com/yetone/magpie/internal/lazyre"
 	"github.com/yetone/magpie/internal/provider"
 )
@@ -235,15 +236,16 @@ func textSignature(details json.RawMessage) string {
 		return ""
 	}
 	var list []struct {
-		Type string `json:"type"`
-		Data string `json:"data"`
+		Type   string `json:"type"`
+		Format string `json:"format"`
+		Data   string `json:"data"`
 	}
 	if json.Unmarshal(details, &list) != nil {
 		return ""
 	}
 	sig := ""
 	for _, d := range list {
-		if d.Type != "reasoning.encrypted" {
+		if d.Type != "reasoning.encrypted" || (d.Format != "" && d.Format != textSigFormat) {
 			continue
 		}
 		if s := carriedSignature(d.Data); s != "" {
@@ -257,7 +259,7 @@ func textSignature(details json.RawMessage) string {
 // signature entries left out, nil when none is left, and whether one was:
 // they are magpie's own, and go to no upstream as they are.
 func withoutSigCarriers(details json.RawMessage) (json.RawMessage, bool) {
-	if len(details) == 0 || !bytes.Contains(details, []byte(sigMark)) {
+	if len(details) == 0 || !bytes.Contains(details, []byte(sigMark)) && !bytes.Contains(details, []byte(interSigMark)) {
 		return details, false
 	}
 	var list []json.RawMessage
@@ -270,7 +272,7 @@ func withoutSigCarriers(details json.RawMessage) (json.RawMessage, bool) {
 			Type string `json:"type"`
 			Data string `json:"data"`
 		}
-		if json.Unmarshal(raw, &d) == nil && d.Type == "reasoning.encrypted" && sigCarrier(d.Data) {
+		if json.Unmarshal(raw, &d) == nil && d.Type == "reasoning.encrypted" && (sigCarrier(d.Data) || interSigCarrier(d.Data)) {
 			continue
 		}
 		kept = append(kept, raw)
@@ -299,7 +301,7 @@ func withoutSigCarriers(details json.RawMessage) (json.RawMessage, bool) {
 // to no upstream: Google's OpenAI-compatible API documents no place for
 // one, and to any other it is no reasoning of its own.
 func chatCallSignatures(body []byte, gemini bool, by string, keep bool) []byte {
-	signed := bodyHas(body, sigMark)
+	signed := bodyHas(body, sigMark) || bodyHas(body, interSigMark) || bodyHas(body, reasonMark)
 	if !signed && !(gemini && bodyHas(body, `"tool_calls"`)) {
 		return body
 	}
@@ -318,8 +320,10 @@ func chatCallSignatures(body []byte, gemini bool, by string, keep bool) []byte {
 		if raw, ok := m["tool_call_id"]; ok {
 			var id string
 			if json.Unmarshal(raw, &id) == nil {
-				if own, sig := unsignedID(id); sig != "" {
-					m["tool_call_id"], _ = marshalPlain(own)
+				own, sig := unsignedID(id)
+				own2, _ := unreasonedID(own)
+				if sig != "" || own2 != id {
+					m["tool_call_id"], _ = marshalPlain(own2)
 					changed = true
 				}
 			}
@@ -334,8 +338,9 @@ func chatCallSignatures(body []byte, gemini bool, by string, keep bool) []byte {
 			var id string
 			json.Unmarshal(c["id"], &id)
 			own, sig := unsignedID(id)
-			if sig != "" {
-				c["id"], _ = marshalPlain(own)
+			own2, _ := unreasonedID(own)
+			if sig != "" || own2 != id {
+				c["id"], _ = marshalPlain(own2)
 				changed = true
 			}
 			if s := googleSignature(c["extra_content"]); s != "" {
@@ -733,12 +738,37 @@ func geminiBodySignatures(body []byte, by string, keep bool) []byte {
 			continue
 		}
 		edited := false
+		keptParts := make([]map[string]json.RawMessage, 0, len(parts))
 		for _, p := range parts {
 			var sig string
 			if json.Unmarshal(p["thoughtSignature"], &sig) != nil || sig == "" || sig == skipSignature {
+				keptParts = append(keptParts, p)
+				continue
+			}
+			if claudeseal.IsInter(sig) {
+				// Synthetic Interactions thought carrier: never forward to a
+				// generateContent upstream as a native thoughtSignature.
+				var thought bool
+				var text string
+				_ = json.Unmarshal(p["thought"], &thought)
+				_ = json.Unmarshal(p["text"], &text)
+				_, hasCall := p["functionCall"]
+				_, hasInline := p["inlineData"]
+				_, hasFile := p["fileData"]
+				edited = true
+				if thought && text == "" && !hasCall && !hasInline && !hasFile {
+					continue
+				}
+				if hasCall {
+					p["thoughtSignature"], _ = marshalPlain(skipSignature)
+				} else {
+					delete(p, "thoughtSignature")
+				}
+				keptParts = append(keptParts, p)
 				continue
 			}
 			if keep && !foreignSignature(sig, by) {
+				keptParts = append(keptParts, p)
 				continue
 			}
 			if _, call := p["functionCall"]; call {
@@ -747,9 +777,10 @@ func geminiBodySignatures(body []byte, by string, keep bool) []byte {
 				delete(p, "thoughtSignature")
 			}
 			edited = true
+			keptParts = append(keptParts, p)
 		}
 		if edited {
-			c["parts"], _ = marshalPlain(parts)
+			c["parts"], _ = marshalPlain(keptParts)
 			changed = true
 		}
 	}
