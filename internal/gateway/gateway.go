@@ -7215,8 +7215,9 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 	// under the byte cap the provider refused a larger request over,
 	// its oldest images left out (body_cap.go)
 	body = s.withinCap(p, to, path, body)
-	if to == provider.Responses {
-		// whatever the route, Claude's blocks never reach a Responses API
+	if to == provider.Responses && !p.IsRemoteMagpie() {
+		// whatever the route, Claude's and Interactions seals never reach
+		// a non-magpie Responses API; a remote magpie opens or strips them itself
 		body = withoutClaudeSeals(body)
 	}
 	if to == provider.Responses && !keepsAccessPrograms(p, in) {
@@ -7782,9 +7783,9 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	if proto == provider.Chat {
 		body = withMistralCacheKey(p, r.Header, body)
 	}
-	if proto == provider.Responses {
-		// Claude's blocks magpie gave a Responses client go back to Claude
-		// alone; to this API the item is its summary, as before
+	if proto == provider.Responses && !p.IsRemoteMagpie() {
+		// Claude's and Interactions seals magpie gave a Responses client go
+		// back to their own upstream alone; a remote magpie carries them on
 		body = withoutClaudeSeals(body)
 	}
 	// a Messages client that asked for one body, of a remote magpie:
@@ -7952,7 +7953,9 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		// calls' ids, go back where Gemini wants them; another upstream
 		// gets the calls' own ids (#687), and so does a Gemini-looking
 		// route whose backend said it takes no google field (#7935)
-		body = chatCallSignatures(body, compat, p.ID, true)
+		if !p.IsRemoteMagpie() {
+			body = chatCallSignatures(body, compat, p.ID, true)
+		}
 		if p.VendorPreset() == "mistral" || p.VendorHost() == "api.mistral.ai" {
 			// an earlier turn's reasoning_content, which Mistral turns
 			// away, as the thinking part it takes (#494)
@@ -7983,14 +7986,16 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		geminiWhole = !streamOf(body)
 		body = withoutFields(body, "stream")
 		// a signature another provider gave goes to none (ownSignatures)
-		body = geminiBodySignatures(body, p.ID, true)
+		body = geminiBodySignaturesFor(body, p.ID, true, p.IsRemoteMagpie())
 	case provider.Anthropic:
 		// what the client holds, taken before the upstream gets its own
 		// call ids back below, and those given back to it (tool_use_ids.go,
 		// #4910)
 		toolSeen = clientToolUseIDs(body)
 		body = saltedCallIDsBack(body)
-		body = withoutInterBlocksAnthropic(body)
+		if !p.IsRemoteMagpie() {
+			body = withoutInterBlocksAnthropic(body)
+		}
 		// a call no result answers, or a result answering no call, which
 		// Anthropic turns the whole request away for, and every later
 		// one of the conversation with it (tool_blocks_paired.go); a

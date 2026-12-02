@@ -723,6 +723,13 @@ func noteGeminiSigners(b []byte, by string) {
 // nor any when keep is false: a function call that had one goes waved
 // through (skipSignature), a text without.
 func geminiBodySignatures(body []byte, by string, keep bool) []byte {
+	return geminiBodySignaturesFor(body, by, keep, false)
+}
+
+// geminiBodySignaturesFor is geminiBodySignatures with remote=true keeping
+// claudeseal.InterMark carriers intact for a Remote Magpie while still
+// rewriting foreign native Gemini signatures from other local providers.
+func geminiBodySignaturesFor(body []byte, by string, keep, remote bool) []byte {
 	if !bodyHasBytes(body, geminiSignatureField) {
 		return body
 	}
@@ -746,6 +753,10 @@ func geminiBodySignatures(body []byte, by string, keep bool) []byte {
 				continue
 			}
 			if claudeseal.IsInter(sig) {
+				if remote {
+					keptParts = append(keptParts, p)
+					continue
+				}
 				// Synthetic Interactions thought carrier: never forward to a
 				// generateContent upstream as a native thoughtSignature.
 				var thought bool

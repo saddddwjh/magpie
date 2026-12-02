@@ -1042,3 +1042,121 @@ func TestInteractionsBudgetExceededAndWholeWithoutSteps(t *testing.T) {
 		}
 	}
 }
+
+func TestInteractionsRemoteMagpiePassthroughPreservesCarriers(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+
+	var mu sync.Mutex
+	var gotBodies map[string]string = map[string]string{}
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		gotBodies[r.URL.Path] = string(raw)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/responses":
+			_, _ = fmt.Fprint(w, `{"id":"resp_rm","object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`)
+		case "/v1/messages":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"ark/gemini-4-neon\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n")
+			_, _ = fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n")
+			_, _ = fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n")
+			_, _ = fmt.Fprint(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
+			_, _ = fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n")
+			_, _ = fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+		case "/v1/chat/completions":
+			_, _ = fmt.Fprint(w, `{"id":"chat_rm","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+		default:
+			if strings.HasPrefix(r.URL.Path, "/v1beta/models/") {
+				mu.Lock()
+				gotBodies["gemini"] = string(raw)
+				mu.Unlock()
+				_, _ = fmt.Fprint(w, `{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`)
+				return
+			}
+			http.NotFound(w, r)
+		}
+	}))
+	defer remote.Close()
+
+	p := provider.Provider{
+		ID:        "shared",
+		Name:      "Remote magpie",
+		Preset:    provider.RemoteMagpiePreset,
+		Key:       "magpie",
+		Chat:      remote.URL + "/v1",
+		Responses: remote.URL + "/v1",
+		Anthropic: remote.URL,
+		Gemini:    remote.URL + "/v1beta",
+		Models:    []string{"ark/gemini-4-neon"},
+	}
+	s := New()
+	s.client = remote.Client()
+
+	sealed := claudeseal.SealInter([]byte(`{"type":"thought","signature":"sig-rm"}`))
+
+	// 1. Responses passthrough to Remote Magpie keeps magpie-inter1: encrypted_content.
+	respBody := []byte(fmt.Sprintf(`{"model":"ark/gemini-4-neon","stream":false,"input":[{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":%q},{"type":"function_call","call_id":"call_1","name":"f","arguments":"{}"},{"type":"function_call_output","call_id":"call_1","output":"ok"}]}`, sealed))
+	var u Usage
+	status, msg, done := s.passthrough(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(respBody)), p, provider.Responses, "ark/gemini-4-neon", respBody, &u)
+	if !done || status != 200 || msg != "" {
+		t.Fatalf("responses remote passthrough failed: done=%v status=%d msg=%q", done, status, msg)
+	}
+	mu.Lock()
+	passResp := gotBodies["/v1/responses"]
+	delete(gotBodies, "/v1/responses")
+	mu.Unlock()
+	if !strings.Contains(passResp, sealed) {
+		t.Fatalf("remote magpie Responses passthrough stripped InterMark: %s", passResp)
+	}
+	// 1b. forwardOnce to Remote Magpie Responses also keeps magpie-inter1: encrypted_content.
+	res, err := s.forwardOnce(context.Background(), p, provider.Responses, "/responses", respBody, http.Header{})
+	if err != nil {
+		t.Fatalf("forwardOnce to remote magpie failed: %v", err)
+	}
+	res.Body.Close()
+
+	// 2. Anthropic passthrough to Remote Magpie keeps magpie-inter1: redacted_thinking.
+	anthBody := []byte(fmt.Sprintf(`{"model":"ark/gemini-4-neon","max_tokens":32,"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"redacted_thinking","data":%q},{"type":"tool_use","id":"t1","name":"f","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}]}`, sealed))
+	status, msg, done = s.passthrough(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(anthBody)), p, provider.Anthropic, "ark/gemini-4-neon", anthBody, &u)
+	if !done || status != 200 || msg != "" {
+		t.Fatalf("anthropic remote passthrough failed: done=%v status=%d msg=%q", done, status, msg)
+	}
+
+	// 3. Chat passthrough to Remote Magpie keeps __is call suffix and google-interactions-v1 reasoning_details.
+	chatBody := []byte(`{"model":"ark/gemini-4-neon","stream":false,"messages":[{"role":"assistant","content":null,"reasoning_details":[{"type":"reasoning.encrypted","format":"google-interactions-v1","data":"__is16__remoteToken0001","index":0}],"tool_calls":[{"id":"call_1__is16__remoteToken0001","type":"function","function":{"name":"f","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call_1__is16__remoteToken0001","content":"ok"}]}`)
+	status, msg, done = s.passthrough(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(chatBody)), p, provider.Chat, "ark/gemini-4-neon", chatBody, &u)
+	if !done || status != 200 || msg != "" {
+		t.Fatalf("chat remote passthrough failed: done=%v status=%d msg=%q", done, status, msg)
+	}
+
+	// 4. Gemini passthrough to Remote Magpie keeps magpie-inter1: synthetic thought parts,
+	// while still scrubbing a foreign native signature noted from a different local provider.
+	noteSigner("foreign-local-gemini-sig", "local-google")
+	gemBody := []byte(fmt.Sprintf(`{"contents":[{"role":"model","parts":[{"thought":true,"thoughtSignature":%q},{"functionCall":{"name":"f","args":{}},"thoughtSignature":"foreign-local-gemini-sig"}]}]}`, sealed))
+	status, msg, done = s.passthrough(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1beta/models/ark/gemini-4-neon:generateContent", bytes.NewReader(gemBody)), p, provider.Gemini, "ark/gemini-4-neon", gemBody, &u)
+	if !done || status != 200 || msg != "" {
+		t.Fatalf("gemini remote passthrough failed: done=%v status=%d msg=%q", done, status, msg)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(gotBodies["/v1/responses"], sealed) {
+		t.Fatalf("remote magpie Responses forwardOnce stripped InterMark: %s", gotBodies["/v1/responses"])
+	}
+	if !strings.Contains(gotBodies["/v1/messages"], sealed) {
+		t.Fatalf("remote magpie Anthropic stripped InterMark: %s", gotBodies["/v1/messages"])
+	}
+	if !strings.Contains(gotBodies["/v1/chat/completions"], "call_1__is16__remoteToken0001") || !strings.Contains(gotBodies["/v1/chat/completions"], "google-interactions-v1") {
+		t.Fatalf("remote magpie Chat stripped Interactions carrier: %s", gotBodies["/v1/chat/completions"])
+	}
+	gotGem := gotBodies["gemini"]
+	if !strings.Contains(gotGem, sealed) {
+		t.Fatalf("remote magpie Gemini stripped InterMark: %s", gotGem)
+	}
+	if strings.Contains(gotGem, "foreign-local-gemini-sig") || !strings.Contains(gotGem, skipSignature) {
+		t.Fatalf("remote magpie Gemini failed to rewrite foreign local native signature: %s", gotGem)
+	}
+}
